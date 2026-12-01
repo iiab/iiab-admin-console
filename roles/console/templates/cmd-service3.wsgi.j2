@@ -28,7 +28,7 @@ server_key_pair = None
 server_public_key64 = None # ? not needed
 server_public_key_bytes = None
 
-# Note that this does not work if uwsgi has > 1 worker
+# Keep one Gunicorn worker so nonce state remains shared across requests.
 # data global to threads but not to processes
 # stored in base64 bytes for convenience
 valid_nonces = []
@@ -48,7 +48,7 @@ alert_param = ',"Alert": "True"}' # global for cmd response
 def application(environ, start_response):
     global valid_nonces
     req_method = environ['REQUEST_METHOD']
-    req_uri = environ['REQUEST_URI'].split('?')[0] # remove any cache buster
+    req_uri = environ.get('REQUEST_URI', environ.get('RAW_URI', environ.get('PATH_INFO', ''))).split('?')[0] # remove any cache buster
     #print(req_method, req_uri)
     #print(environ)
 
