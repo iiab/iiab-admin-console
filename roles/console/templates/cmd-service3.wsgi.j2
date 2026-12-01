@@ -28,7 +28,7 @@ server_key_pair = None
 server_public_key64 = None # ? not needed
 server_public_key_bytes = None
 
-# Note that this does not work if uwsgi has > 1 worker
+# Keep one Gunicorn worker so nonce state remains shared across requests.
 # data global to threads but not to processes
 # stored in base64 bytes for convenience
 valid_nonces = []
@@ -48,7 +48,7 @@ alert_param = ',"Alert": "True"}' # global for cmd response
 def application(environ, start_response):
     global valid_nonces
     req_method = environ['REQUEST_METHOD']
-    req_uri = environ['REQUEST_URI'].split('?')[0] # remove any cache buster
+    req_uri = environ.get('REQUEST_URI', environ.get('RAW_URI', environ.get('PATH_INFO', ''))).split('?')[0] # remove any cache buster
     #print(req_method, req_uri)
     #print(environ)
 
@@ -63,7 +63,7 @@ def application(environ, start_response):
                 status = '200 OK'
             #print(status)
             start_response(status, response_headers)
-            return token
+            return [token.encode()]
 
         else: # these are all gets
             response_headers = [('Content-type', 'text/plain')]
@@ -74,17 +74,17 @@ def application(environ, start_response):
             if req_uri == iiab_cmd_service + '/auth/get_pubkey':
                 print('Get Server Public Key')
                 #print(server_public_key64)
-                return server_public_key_bytes
+                return [server_public_key_bytes]
             elif req_uri == iiab_cmd_service + '/auth/get_nonce':
                 print('Get Server Nonce')
                 nonce = nacl.utils.random(Box.NONCE_SIZE)
                 #print (nonce)
                 n64 = base64.b64encode(nonce)
                 valid_nonces.append(n64)
-                return n64
+                return [n64]
             elif req_uri == iiab_cmd_service + '/auth/refresh':    # reload passwd cache. not for now as will use token
                 print('Unused Refresh Service')
-                return ''
+                return [b'']
             else:
                 response_body = dump(environ)
                 # convert string response back to bytes
@@ -103,7 +103,7 @@ def application(environ, start_response):
                 status = '403 Invalid Login'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
-                return ''
+                return [b'']
                 #return ['{"Error": "Invalid login"}'.encode()]
 
 def authenticate(environ):
