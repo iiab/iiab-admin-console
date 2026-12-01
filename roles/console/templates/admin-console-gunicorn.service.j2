@@ -9,7 +9,7 @@ WorkingDirectory={{ admin_console_dir }}
 RuntimeDirectory=admin-console
 RuntimeDirectoryMode=0755
 UMask=0007
-ExecStart=/usr/bin/gunicorn --chdir {{ admin_console_dir }} --worker-class gthread --workers 1 --threads 4 --bind unix:/run/admin-console/gunicorn.sock --umask 007 --timeout {{ (iiab_cmd_service_timeout / 1000 + 10) | int }} cmd_service3:application
+ExecStart=/usr/bin/python3 -m gunicorn --chdir {{ admin_console_dir }} --worker-class gthread --workers 1 --threads 4 --bind unix:/run/admin-console/gunicorn.sock --umask 007 --timeout {{ (iiab_cmd_service_timeout / 1000 + 10) | int }} cmd_service3:application
 Restart=on-failure
 RestartSec=5
 
