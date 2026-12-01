@@ -63,7 +63,7 @@ def application(environ, start_response):
                 status = '200 OK'
             #print(status)
             start_response(status, response_headers)
-            return token
+            return [token.encode()]
 
         else: # these are all gets
             response_headers = [('Content-type', 'text/plain')]
@@ -74,17 +74,17 @@ def application(environ, start_response):
             if req_uri == iiab_cmd_service + '/auth/get_pubkey':
                 print('Get Server Public Key')
                 #print(server_public_key64)
-                return server_public_key_bytes
+                return [server_public_key_bytes]
             elif req_uri == iiab_cmd_service + '/auth/get_nonce':
                 print('Get Server Nonce')
                 nonce = nacl.utils.random(Box.NONCE_SIZE)
                 #print (nonce)
                 n64 = base64.b64encode(nonce)
                 valid_nonces.append(n64)
-                return n64
+                return [n64]
             elif req_uri == iiab_cmd_service + '/auth/refresh':    # reload passwd cache. not for now as will use token
                 print('Unused Refresh Service')
-                return ''
+                return [b'']
             else:
                 response_body = dump(environ)
                 # convert string response back to bytes
@@ -103,7 +103,7 @@ def application(environ, start_response):
                 status = '403 Invalid Login'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
-                return ''
+                return [b'']
                 #return ['{"Error": "Invalid login"}'.encode()]
 
 def authenticate(environ):
