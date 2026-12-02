@@ -53,7 +53,15 @@ def application(environ, start_response):
     #print(environ)
 
     if req_method == 'GET':
-        if req_uri == iiab_cmd_service + '/auth/login':
+        if req_uri == iiab_cmd_service + '/status':
+            server_status = get_status(environ)
+            response_body = json.dumps(server_status)
+            status = '200 OK'
+            response_headers = [('Content-type', 'application/json'), ('Content-Length', str(len(response_body)))]
+            start_response(status, response_headers)
+            return [response_body.encode()]
+
+        elif req_uri == iiab_cmd_service + '/auth/login':
             response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
             token = ''
             status = '403 Invalid Login'
@@ -207,6 +215,20 @@ def nacl_decrpt(message64, client_public_key64, nonce64):
         plaintext = b''
         decrypt_success = False
     return decrypt_success, plaintext.decode()
+
+def get_status(environ):
+    server_status = {
+        'cmdsrv_running': False,
+        'cmdsrv_ready': False,
+        'iiab_server_ip': environ.get('HTTP_X_SERVER_ADDR', environ.get('SERVER_ADDR')),
+        'iiab_client_ip': environ.get('HTTP_X_CLIENT_ADDR') or environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
+    }
+
+    if os.path.exists(cmdsrv_pid_file):
+        server_status['cmdsrv_running'] = True
+        if os.path.exists(cmdsrv_ready_file):
+            server_status['cmdsrv_ready'] = True
+    return server_status
 
 def handle_cmd(req_uri, environ):
     start_ms = time.time()
