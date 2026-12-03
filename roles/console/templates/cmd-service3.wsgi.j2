@@ -36,7 +36,7 @@ valid_nonces = []
 
 # not used
 # future guard against attack against already logged in machine
-# ould add expiry, ip addr OR just alway use credentials
+# could add expiry, ip addr OR just alway use credentials
 valid_tokens = []
 
 # these commands can not be issued from the front end
@@ -63,6 +63,13 @@ def application(environ, start_response):
             return [response_body.encode()]
 
         elif req_uri == iiab_cmd_service + '/auth/login':
+            # First verify that cmdsrv is running and ready
+            if not is_service_active(iiab_cmd_service) or not os.path.exists(cmdsrv_ready_file):
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                return [b'']                
+
             response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
             token = ''
             status = '403 Invalid Login'

@@ -90,7 +90,7 @@ var rpiThrottleStates = {
 // flag must be set to false before use
 
 // defaults for ip addr of server and other info returned from the status endpoint
-var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmdsrv_running":"FALSE"};
+var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmdsrv_running":false,"iiab_cmdsrv_ready":false};
 var authData = {};
 authData['keepLogin'] = true; // don't allow closing of login form
 var is_rpi = false;
@@ -2412,14 +2412,17 @@ function getServerInfo() {
 
     consoleLog(serverInfo);
     if (serverInfo.iiab_cmdsrv_running === false){
+      serverInfo.iiab_server_found = "FALSE";
       displayServerCommandStatus("IIAB-CMDSRV is not running");
       alert ("IIAB-CMDSRV is not running on the server");
     }
     else if (serverInfo.iiab_cmdsrv_ready === false){
+      serverInfo.iiab_server_found = "FALSE";
       displayServerCommandStatus("IIAB-CMDSRV is not ready");
       alert ("IIAB-CMDSRV is running, but not ready on the server");
     }
     else {
+      serverInfo.iiab_server_found = "TRUE";
       displayServerCommandStatus("Successfully connected to Server");
     }
   })
@@ -2431,7 +2434,7 @@ function getServerInfo() {
 function getServerInfoError (jqXHR, textStatus, errorThrown){
   jsonErrhandler (jqXHR, textStatus, errorThrown); //check for json errors
   serverInfo.iiab_server_found = "FALSE";
-  consoleLog("Connection to Server failed.");
+  consoleLog("Connection to Server failed. Error: " + textStatus + " " + errorThrown);
   displayServerCommandStatus('Connection to Server <span style="color:red">FAILED</span>.');
   alert ("Connection to Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.");
 }
@@ -2612,7 +2615,7 @@ function ajaxErrhandler (event, jqxhr, settings, thrownError) {
     //if (jqxhr.statusText == "error" && serverInfo.iiab_server_found == "TRUE"){
     if (jqxhr.statusText == "error"){
       consoleLog("calling getServerInfo");
-      getServerInfo();
+      getServerInfo(); // Not infinite loop because getServerInfo does not use iiabCmdService, but uses iiabServiceStatus
     }
   }
   if (initStat["active"] == true)
