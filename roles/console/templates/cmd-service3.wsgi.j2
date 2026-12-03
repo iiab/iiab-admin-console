@@ -11,6 +11,7 @@ import base64
 import nacl.utils
 from nacl.public import PrivateKey, PublicKey, Box
 from nacl.encoding import Base64Encoder
+from iiab.adm_lib import is_service_active
 
 cmdsrv_pid_file = "{{ cmdsrv_pid_file }}"
 cmdsrv_ready_file = "{{ cmdsrv_ready_file }}"
@@ -218,16 +219,17 @@ def nacl_decrpt(message64, client_public_key64, nonce64):
 
 def get_status(environ):
     server_status = {
-        'cmdsrv_running': False,
-        'cmdsrv_ready': False,
+        'iiab_cmdsrv_running': False,
+        'iiab_cmdsrv_ready': False,
         'iiab_server_ip': environ.get('HTTP_X_SERVER_ADDR', environ.get('SERVER_ADDR')),
         'iiab_client_ip': environ.get('HTTP_X_CLIENT_ADDR') or environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
     }
-
-    if os.path.exists(cmdsrv_pid_file):
-        server_status['cmdsrv_running'] = True
+    
+    # monitor this to see if is_service_active() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
+    if is_service_active('iiab-cmdsrv.service'):
+        server_status['iiab_cmdsrv_running'] = True
         if os.path.exists(cmdsrv_ready_file):
-            server_status['cmdsrv_ready'] = True
+            server_status['iiab_cmdsrv_ready'] = True
     return server_status
 
 def handle_cmd(req_uri, environ):

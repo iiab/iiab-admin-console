@@ -9,6 +9,7 @@ var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
 var iiabCmdService = "/iiab-cmd-service/cmd";
 var iiabAuthService = "/iiab-cmd-service/auth";
+var iiabServiceStatus = "/iiab-cmd-service/status";
 var adminConfig = {}; // cmdsrv config values
 var ansibleFacts = {};
 var ansibleTagsStr = "";
@@ -88,7 +89,7 @@ var rpiThrottleStates = {
 // and because an error returned from the server is not an ajax error
 // flag must be set to false before use
 
-// defaults for ip addr of server and other info returned from server-info.php
+// defaults for ip addr of server and other info returned from the status endpoint
 var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmdsrv_running":"FALSE"};
 var authData = {};
 authData['keepLogin'] = true; // don't allow closing of login form
@@ -2400,21 +2401,27 @@ function getServerInfo() {
     type: 'GET',
     cache: false,
     global: false, // don't trigger global error handler
-    url: 'server-info.php',
+    url: iiabServiceStatus,
     dataType: 'json'
   })
   .done(function( data ) {
     serverInfo.iiab_server_ip = data.iiab_server_ip;
     serverInfo.iiab_client_ip = data.iiab_client_ip;
     serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
+    serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready;
 
     consoleLog(serverInfo);
-    if (serverInfo.iiab_cmdsrv_running == "FALSE"){
+    if (serverInfo.iiab_cmdsrv_running === false){
       displayServerCommandStatus("IIAB-CMDSRV is not running");
       alert ("IIAB-CMDSRV is not running on the server");
     }
-    else
+    else if (serverInfo.iiab_cmdsrv_ready === false){
+      displayServerCommandStatus("IIAB-CMDSRV is not ready");
+      alert ("IIAB-CMDSRV is running, but not ready on the server");
+    }
+    else {
       displayServerCommandStatus("Successfully connected to Server");
+    }
   })
   .fail(getServerInfoError);
 

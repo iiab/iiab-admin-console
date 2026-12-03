@@ -3760,6 +3760,8 @@ def init():
     # Read application variables from config files
     app_config()
 
+    set_ready_flag('OFF') # clear ready flag in case of crash again in case file name changed
+
     # Read vars from ansible file into global vars
     read_iiab_default_vars()
     read_iiab_local_vars()
@@ -4202,6 +4204,8 @@ def set_ready_flag(on_off):
     else:
         try:
             os.remove(cmdsrv_ready_file)
+        except FileNotFoundError:
+            pass
         except OSError as e:
             syslog.openlog( 'iiab_cmdsrv', 0, syslog.LOG_USER )
             syslog.syslog( syslog.LOG_ALERT, "Removing Ready file: %s [%d]" % (e.strerror, e.errno) )
@@ -4271,6 +4275,11 @@ def createDaemon(pidfilename):
     return(0)
 
 # Now start the application
+
+set_ready_flag('OFF') # clear ready flag in case of crash
+# if cmdsrv was not shutdown cleanly, it can look ready before it is
+# this creates a rare and brief race condition
+
 
 if __name__ == "__main__":
 
