@@ -8,6 +8,8 @@ Environment="CMDSRV_DIR={{ cmdsrv_dir }}"
 PIDFile={{ cmdsrv_pid_file }}
 ExecStart={{ cmdsrv_dir }}/iiab-cmdsrv3.py --daemon
 ExecStop=/usr/bin/iiab-cmdsrv-ctl STOP
+Restart=on-failure
+RestartSec=5s
 
 [Install]
 WantedBy=multi-user.target
