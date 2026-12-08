@@ -270,12 +270,14 @@
     mode: "0755"
   when: not is_proot
 
-- name: Install the iiab-cmdsrv systemd reliability override
+# Type=forking only covers the start job (the parent process), not the forked
+# daemon's init(). Restart the daemon if it exits after systemd has marked the
+# unit active.
+- name: Install the iiab-cmdsrv systemd restart override
   copy:
     dest: /etc/systemd/system/iiab-cmdsrv.service.d/iiab.conf
     content: |
       [Service]
-      TimeoutStartSec=300
       Restart=on-failure
       RestartSec=5s
     mode: "0644"
