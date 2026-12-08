@@ -34,6 +34,8 @@ import string
 import mimetypes
 import cracklib
 import socket
+import platform
+import ipaddress
 import hashlib
 import binascii
 import iiab.adm_lib as adm
@@ -3863,27 +3865,91 @@ def read_iiab_default_vars():
     vars_dict = adm.read_yaml(iiab_repo + "/vars/default_vars.yml")
     default_vars = adm.jinja2_subst(vars_dict)
 
+def get_default_ipv4():
+    # The Admin Console uses this for the static WAN fields.  Equivalent to
+    # the ansible_default_ipv4 fact, but without loading Ansible.
+    try:
+        routes = json.loads(subprocess.check_output(
+            ['ip', '-j', 'route', 'show', 'default'],
+            text=True, encoding='utf8', timeout=5))
+        if not routes:
+            return {}
+        route = routes[0]
+        dev = route.get('dev')
+        if not dev:
+            return {}
+        addrs = json.loads(subprocess.check_output(
+            ['ip', '-j', 'addr', 'show', 'dev', dev],
+            text=True, encoding='utf8', timeout=5))
+        for iface in addrs:
+            for addr in iface.get('addr_info', []):
+                if addr.get('family') != 'inet':
+                    continue
+                prefix = addr.get('prefixlen')
+                netmask = ''
+                if prefix is not None:
+                    netmask = str(ipaddress.IPv4Network('0.0.0.0/%s' % prefix).netmask)
+                return {
+                    'address': addr.get('local', ''),
+                    'netmask': netmask,
+                    'gateway': route.get('gateway', ''),
+                    'alias': dev,
+                }
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return {}
+
+def get_local_os():
+    # Same value as local_facts.fact's "os": RasPiOS 64-bit still reports
+    # raspbian because of /etc/rpi-issue.
+    if os.path.exists('/etc/rpi-issue'):
+        return 'raspbian'
+    try:
+        with open('/etc/os-release', encoding='utf8') as f:
+            for line in f:
+                if line.startswith('ID='):
+                    return line.split('=', 1)[1].strip().strip('"').lower()
+    except OSError:
+        pass
+    return 'none'
+
+def get_local_rpi_model():
+    # Same value as local_facts.fact's "rpi_model": the /proc/cpuinfo Model
+    # line on Raspberry Pi, otherwise "none".
+    try:
+        with open('/proc/cpuinfo', encoding='utf8', errors='replace') as f:
+            for line in f:
+                if line.lower().startswith('model') and 'raspberry' in line.lower():
+                    return line.split(':', 1)[1].strip()
+    except OSError:
+        pass
+    try:
+        with open('/proc/device-tree/model', 'rb') as f:
+            model = f.read().replace(b'\x00', b'').decode('utf8', 'replace').strip()
+        if 'raspberry' in model.lower():
+            return model
+    except OSError:
+        pass
+    return 'none'
+
 def get_ansible_facts():
     global ansible_facts
 
-    adm_ansible_nolog_file =  '/tmp/adm-ansible-nolog.log' # throw away log for init
-
-    command = ansible_program + " localhost -i " + iiab_repo + "/ansible_hosts  -m setup -o  --connection=local"
-    ansible_env = os.environ.copy()
-    ansible_env['ANSIBLE_LOG_PATH'] = adm_ansible_nolog_file
-    # ansible_env['ANSIBLE_NO_LOG'] = 'TRUE' # NO we only get the don't log message and not the data
-    args = shlex.split(command)
-    # can't use our subproc_check_output because adding env
-    outp = subprocess.check_output(args, shell=False, universal_newlines=True, encoding='utf8', env=ansible_env)
-    os.remove(adm_ansible_nolog_file)
-
-    if (get_ansible_version() < '2'):
-        splitter = 'success >> '
-    else:
-        splitter = 'SUCCESS => '
-    ans_str = outp.split(splitter)
-    ans = json.loads(ans_str[1])
-    ansible_facts = ans['ansible_facts']
+    # The console only consumes ansible_machine, ansible_default_ipv4 and two
+    # local facts (os, rpi_model), but this used to run a full
+    # "ansible -m setup", which takes about a minute on a Raspberry Pi Zero 2W
+    # and blocked cmdsrv startup past systemd's 90-second timeout.  Read the
+    # few values directly instead; see local_facts.fact for their provenance.
+    ansible_facts = {
+        'ansible_machine': platform.machine(),
+        'ansible_default_ipv4': get_default_ipv4(),
+        'ansible_local': {
+            'local_facts': {
+                'os': get_local_os(),
+                'rpi_model': get_local_rpi_model(),
+            }
+        }
+    }
 
 def get_ansible_tags():
     global ansible_tags
