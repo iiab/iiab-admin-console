@@ -19,6 +19,7 @@ iiab_cmd_service = "{{ iiab_cmd_service_url }}"
 admin_console_group = "{{ admin_console_group }}"
 valid_group_list = ['sudo', admin_console_group]
 REQUEST_TIMEOUT = {{ iiab_cmd_service_timeout }}
+iiab_cmdsrv_service = 'iiab-cmdsrv.service'
 
 # for testing
 #cmdsrv_pid_file = "/run/iiab-cmdsrv.pid"
@@ -64,7 +65,7 @@ def application(environ, start_response):
 
         elif req_uri == iiab_cmd_service + '/auth/login':
             # First verify that cmdsrv is running and ready
-            if not is_service_active(iiab_cmd_service) or not os.path.exists(cmdsrv_ready_file):
+            if not is_service_active(iiab_cmdsrv_service) or not os.path.exists(cmdsrv_ready_file):
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 status = '503 Service Unavailable'
                 start_response(status, response_headers)
@@ -233,7 +234,7 @@ def get_status(environ):
     }
     
     # monitor this to see if is_service_active() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
-    if is_service_active('iiab-cmdsrv.service'):
+    if is_service_active(iiab_cmdsrv_service):
         server_status['iiab_cmdsrv_running'] = True
         if os.path.exists(cmdsrv_ready_file):
             server_status['iiab_cmdsrv_ready'] = True

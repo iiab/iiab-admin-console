@@ -90,7 +90,8 @@ var rpiThrottleStates = {
 // flag must be set to false before use
 
 // defaults for ip addr of server and other info returned from the status endpoint
-var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmdsrv_running":false,"iiab_cmdsrv_ready":false};
+var serverInfo = {}; // initialize on first use, not here.  This is set in getServerInfo() and used in init() and other places
+//var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmd_service_running":false,"iiab_cmdsrv_running":false,"iiab_cmdsrv_ready":false};
 var authData = {};
 authData['keepLogin'] = true; // don't allow closing of login form
 var is_rpi = false;
@@ -1427,31 +1428,141 @@ function validateChangedVars(changedVars){
   return true;
 }
 
-function getServerPublicKey(){
-  $.get( iiabAuthService + '/get_pubkey', function( data ) {
-    authData['serverPKey'] = nacl.util.decodeBase64(data);
-    //consoleLog(data, typeof data);
-  })
-  .fail(getServerPublicKeyError);
-  return true;
+// Command Service Functions, first not used
+async function fetchCmdService(url, msg){
+  //alert ("in fetchCmdService");
+  //consoleLog(cmd);
+  displayServerCommandStatus(msg);
+
+  let response;
+  let data;
+  try {
+    response = await fetch(url, { cache: 'no-store' });
+    if (response.ok) {
+      return await response.text();
+    } else {
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }    
+  } catch (error) {
+    console.error('Error fetching command service:', error);    
+    return "";
+  }
 }
 
-function getServerPublicKeyError (jqXHR, textStatus, errorThrown){
-  jsonErrhandler (jqXHR, textStatus, errorThrown); //check for json errors
-  authData['serverPKey'] = '';
-  consoleLog("Connection to Admin Console server failed.");
-  displayServerCommandStatus('Connection to Admin Console server <span style="color:red">FAILED</span>.');
-  alert ("Connection to Admin Console server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.");
-  init();
+async function getServerInfoAsync() {
+  displayServerCommandStatus("Checking Server Connection");
+
+  var response;
+  var data;  
+  const timeout = 5000; // Timeout in milliseconds
+
+  initServerInfo();
+  $('#sendCmdsrvWorkingModal').modal('show');
+  try {
+    response = await fetch(iiabServiceStatus, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+    if (response.ok) {
+      data = await response.json();
+      serverInfo.iiab_server_ip = data.iiab_server_ip;
+      serverInfo.iiab_client_ip = data.iiab_client_ip;
+      serverInfo.iiab_cmd_service_running = true;
+      serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
+      serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready; 
+      serverInfo.iiab_cmd_service_reachable = true;
+      serverInfo.iiab_cmd_service_online = true;      
+    } else if (response.status === 502) {
+      serverInfo.iiab_cmd_service_running = false;      
+    } else {
+       throw new Error(`HTTP error! Status: ${response.status}`);
+    }
+    
+  } catch (error) {
+    console.log("error.name, error.message", error.name, error.message);    
+    if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
+      serverInfo.iiab_cmd_service_reachable = false;            
+    }
+    if (error.name === 'TimeoutError') {
+      serverInfo.iiab_cmd_service_online = false;    
+      serverInfo.iiab_cmd_service_reachable = false;
+    }    
+  }
+  // all Server Info checks are done, now determine the status of the server
+  consoleLog(serverInfo);
+  calcServerInfoStatus();  
+  $('#sendCmdsrvWorkingModal').modal('hide');
+}
+
+function initServerInfo() {
+  // consider saving previous ip addresses
+  // state returned by server
+  serverInfo.iiab_server_ip = "";
+  serverInfo.iiab_client_ip = "";
+  serverInfo.iiab_cmdsrv_running = false;
+  serverInfo.iiab_cmdsrv_ready = false;
+
+  // assume true until fails
+  serverInfo.iiab_cmd_service_online = true; // set false by timeout 
+  serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed 
+  serverInfo.iiab_cmd_service_running = true; // set false by 502  
+}
+
+function calcServerInfoStatus() {
+  
+  var message = "";
+  var alertMsg = "";
+
+  if (!serverInfo.iiab_cmd_service_online){
+    message = "Server is not reachable";
+    alertMsg = "Connection to Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
+  } else if (!serverInfo.iiab_cmd_service_reachable) {    
+    message = "Web Server is not reachable";
+    alertMsg = "Connection to Server failed.\n Please make sure the web server is running.";
+  } else if (!serverInfo.iiab_cmd_service_running){
+    message = "Command Service is not running";
+    alertMsg = "The Gunicorn Service is not running on the server"; 
+  } else if (!serverInfo.iiab_cmdsrv_running) {
+    message = "IIAB-CMDSRV is not running";
+    alertMsg = "IIAB-CMDSRV is not running on the server";
+  } else if (!serverInfo.iiab_cmdsrv_ready) {
+    message = "IIAB-CMDSRV is not ready";
+    alertMsg = "IIAB-CMDSRV is running, but not ready on the server";
+  } else {
+    message = "Successfully connected to Server";
+  }
+
+  displayServerCommandStatus(message);
+  if (alertMsg !== "") {
+    alert(alertMsg);
+  }
 }
 
 async function getServerNonceAsync(){
   try{
-    let response = await fetch(iiabAuthService + '/get_nonce');
-    return await response.text(); // should be base64
+    let response = await fetch(iiabAuthService + '/get_nonce');    
+    if (response.ok) {
+      return await response.text(); // should be base64
+    } else {
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }        
   }catch(err){
     console.error(err);
-    // Handle errors here
+    // await getServerInfoAsync();
+  }
+}
+
+async function getServerPublicKeyAsync(){
+  var data;
+  try{
+    var response = await fetch(iiabAuthService + '/get_pubkey');    
+    if (response.ok) {
+      data = await response.text(); // should be base64
+      authData['serverPKey'] = nacl.util.decodeBase64(data);
+    } else {
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }        
+  }catch(err){
+    console.error(err);
+    authData['serverPKey'] = '';
+    // await getServerInfoAsync();
   }
 }
 
@@ -1480,7 +1591,7 @@ async function cmdServerLogin(credentials){
   // ? kill token
 
   var nonce64 = await getServerNonceAsync();
-  consoleLog(nonce64)
+  consoleLog('nonce64: ' + nonce64);
   var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
   $.ajax({
     type: 'GET',
@@ -1493,7 +1604,7 @@ async function cmdServerLogin(credentials){
     //dataType: 'json'
   })
   .done(function( data ) {
-    consoleLog(data);
+    consoleLog('Login response: ' + JSON.stringify(data));
     authData['token'] = data;
     authData.keepLogin = false; // now allow form to close
     $('#adminConsoleLoginModal').modal('hide');
@@ -1502,7 +1613,11 @@ async function cmdServerLogin(credentials){
       initPostLogin();
 
   }).fail(function(data, textStatus, xhr) {
-    $('#adminConsoleLoginError').html('Invalid Login');
+    if (data.status == 403) {
+      $('#adminConsoleLoginError').html('Invalid Login');
+    } else if (data.status == 503) {
+      $('#adminConsoleLoginError').html('Server is not ready. Please try again later.');
+    }
     //This shows status code eg. 403
     console.log("error", data.status);
     //This shows status message eg. Forbidden
@@ -2395,50 +2510,6 @@ function showAboutSummary()
   $( "#aboutSummaryText" ).html( html );
 }
 
-function getServerInfo() {
-	displayServerCommandStatus("Checking Server Connection");
-  var resp = $.ajax({
-    type: 'GET',
-    cache: false,
-    global: false, // don't trigger global error handler
-    url: iiabServiceStatus,
-    dataType: 'json'
-  })
-  .done(function( data ) {
-    serverInfo.iiab_server_ip = data.iiab_server_ip;
-    serverInfo.iiab_client_ip = data.iiab_client_ip;
-    serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
-    serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready;
-
-    consoleLog(serverInfo);
-    if (serverInfo.iiab_cmdsrv_running === false){
-      serverInfo.iiab_server_found = "FALSE";
-      displayServerCommandStatus("IIAB-CMDSRV is not running");
-      alert ("IIAB-CMDSRV is not running on the server");
-    }
-    else if (serverInfo.iiab_cmdsrv_ready === false){
-      serverInfo.iiab_server_found = "FALSE";
-      displayServerCommandStatus("IIAB-CMDSRV is not ready");
-      alert ("IIAB-CMDSRV is running, but not ready on the server");
-    }
-    else {
-      serverInfo.iiab_server_found = "TRUE";
-      displayServerCommandStatus("Successfully connected to Server");
-    }
-  })
-  .fail(getServerInfoError);
-
-  return resp;
-}
-
-function getServerInfoError (jqXHR, textStatus, errorThrown){
-  jsonErrhandler (jqXHR, textStatus, errorThrown); //check for json errors
-  serverInfo.iiab_server_found = "FALSE";
-  consoleLog("Connection to Server failed. Error: " + textStatus + " " + errorThrown);
-  displayServerCommandStatus('Connection to Server <span style="color:red">FAILED</span>.');
-  alert ("Connection to Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.");
-}
-
 function secondsToDuration(seconds){
   var d = Number(seconds);
 
@@ -2615,7 +2686,7 @@ function ajaxErrhandler (event, jqxhr, settings, thrownError) {
     //if (jqxhr.statusText == "error" && serverInfo.iiab_server_found == "TRUE"){
     if (jqxhr.statusText == "error"){
       consoleLog("calling getServerInfo");
-      getServerInfo(); // Not infinite loop because getServerInfo does not use iiabCmdService, but uses iiabServiceStatus
+      // getServerInfo(); // Not infinite loop because getServerInfo does not use iiabCmdService, but uses iiabServiceStatus
     }
   }
   if (initStat["active"] == true)
@@ -2703,7 +2774,7 @@ function init (loginMsg='')
 
   displayServerCommandStatus("Starting init");
 
-  getServerInfo(); // see if we can connect
+  getServerInfoAsync(); // see if we can connect
 
   // generate client public/private keys
   authData['clientKeyPair'] = nacl.box.keyPair();
@@ -2711,7 +2782,7 @@ function init (loginMsg='')
   authData['credentials'] = ':';
   authData.keepLogin = true;
 
-  getServerPublicKey();
+  getServerPublicKeyAsync();
   launchcmdServerLoginForm(loginMsg) //force login
   // on success will continue with initPostLogin()
 }
