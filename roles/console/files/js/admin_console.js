@@ -1498,13 +1498,13 @@ function calcServerInfoStatus() {
 
   if (!serverInfo.iiab_cmd_service_online){
     message = "Server is not reachable";
-    alertMsg = "Connection to Server failed.\n\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
+    alertMsg = "Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       alertMsg += "\n\nYou were previously connected to the hotspot.\n Please check if the hotspot is still available and try again.";
     }
   } else if (!serverInfo.iiab_cmd_service_reachable) {    
     message = "Web Server is not reachable";
-    alertMsg = "Connection to Server failed.\n\n Please make sure the web server is running.";
+    alertMsg = "Please make sure the web server is running.";
   } else if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
     alertMsg = "The Gunicorn Service is not running on the server"; 
@@ -1520,16 +1520,22 @@ function calcServerInfoStatus() {
 
   displayServerCommandStatus(message);
   if (alertMsg !== "") {
+    alertMsg = "Connection to Command Server failed.\n\n" + alertMsg;
     if (serverInfo.is_resizing) {
-      alertMsg += "\n\nThe server is currently resizing the SD card. Please wait until the process is complete before attempting to connect again.";
+      alertMsg += "\n\nThe server is currently resizing the SD card, which can make it very slow.\nPlease wait until the process is complete before attempting to connect again.";
     } 
-    alert(alertMsg);
+    alertMsg += "\n\nClicking OK will reload the page to attempt to reconnect to the server.";
+    alertMsg += "\n\nClicking Cancel will not reload the page.";
+    var confirmReload = confirm(alertMsg);
+    if (confirmReload) {
+      location.reload();
+    }    
   }
 }
 
 async function getServerNonceAsync(){
   try{
-    let response = await fetch(iiabAuthService + '/get_nonce');    
+    let response = await fetch(iiabAuthService + '/get_nonce', { cache: 'no-store' });
     if (response.ok) {
       return await response.text(); // should be base64
     } else {
@@ -1544,7 +1550,7 @@ async function getServerNonceAsync(){
 async function getServerPublicKeyAsync(){
   var data;
   try{
-    var response = await fetch(iiabAuthService + '/get_pubkey');    
+    var response = await fetch(iiabAuthService + '/get_pubkey', { cache: 'no-store' });    
     if (response.ok) {
       data = await response.text(); // should be base64
       authData['serverPKey'] = nacl.util.decodeBase64(data);
@@ -2680,7 +2686,8 @@ function ajaxErrhandler (event, jqxhr, settings, thrownError) {
     //if (jqxhr.statusText == "error" && serverInfo.iiab_server_found == "TRUE"){
     if (jqxhr.statusText == "error"){
       consoleLog("calling getServerInfo");
-      // getServerInfo(); // Not infinite loop because getServerInfo does not use iiabCmdService, but uses iiabServiceStatus
+      // this will cause a page reload
+      getServerInfoAsync(); // Not infinite loop because getServerInfo uses fetch instead of $.ajax
     }
   }
   if (initStat["active"] == true)
@@ -2697,10 +2704,10 @@ function jsonErrhandler (jqXHR, textStatus, errorThrown)
     displayServerCommandStatus("Json Errhandler: " + textStatus + ", " + errorThrown);
   }
   //consoleLog("In Error Handler logging jqXHR");
-  consoleLog(textStatus);
+  consoleLog('in jsonErrhandler: ' + textStatus);
   consoleLog(errorThrown);
   consoleLog(jqXHR);
-
+  getServerInfoAsync(); // this should have been sent by ajaxErrhandler, but just in case
   return false;
 }
 
