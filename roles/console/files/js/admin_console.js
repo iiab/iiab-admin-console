@@ -1428,26 +1428,7 @@ function validateChangedVars(changedVars){
   return true;
 }
 
-// Command Service Functions, first not used
-async function fetchCmdService(url, msg){
-  //alert ("in fetchCmdService");
-  //consoleLog(cmd);
-  displayServerCommandStatus(msg);
-
-  let response;
-  let data;
-  try {
-    response = await fetch(url, { cache: 'no-store' });
-    if (response.ok) {
-      return await response.text();
-    } else {
-      throw new Error(`HTTP error! Status: ${response.status}`);
-    }    
-  } catch (error) {
-    console.error('Error fetching command service:', error);    
-    return "";
-  }
-}
+// Command Service Functions
 
 async function getServerInfoAsync() {
   displayServerCommandStatus("Checking Server Connection");
@@ -1463,10 +1444,14 @@ async function getServerInfoAsync() {
     if (response.ok) {
       data = await response.json();
       serverInfo.iiab_server_ip = data.iiab_server_ip;
-      serverInfo.iiab_client_ip = data.iiab_client_ip;
-      serverInfo.iiab_cmd_service_running = true;
+      if (serverInfo.iiab_server_ip != "") {
+        serverInfo.last_known_iiab_server_ip = serverInfo.iiab_server_ip;
+      }
+      serverInfo.iiab_client_ip = data.iiab_client_ip;      
       serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
       serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready; 
+      serverInfo.is_resizing = data.is_resizing;
+      serverInfo.iiab_cmd_service_running = true;
       serverInfo.iiab_cmd_service_reachable = true;
       serverInfo.iiab_cmd_service_online = true;      
     } else if (response.status === 502) {
@@ -1495,10 +1480,11 @@ function initServerInfo() {
   // consider saving previous ip addresses
   // state returned by server
   serverInfo.iiab_server_ip = "";
+  serverInfo.last_known_iiab_server_ip = "";
   serverInfo.iiab_client_ip = "";
   serverInfo.iiab_cmdsrv_running = false;
   serverInfo.iiab_cmdsrv_ready = false;
-
+  serverInfo.is_resizing = false;
   // assume true until fails
   serverInfo.iiab_cmd_service_online = true; // set false by timeout 
   serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed 
@@ -1512,10 +1498,13 @@ function calcServerInfoStatus() {
 
   if (!serverInfo.iiab_cmd_service_online){
     message = "Server is not reachable";
-    alertMsg = "Connection to Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
+    alertMsg = "Connection to Server failed.\n\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
+    if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
+      alertMsg += "\n\nYou were previously connected to the hotspot.\n Please check if the hotspot is still available and try again.";
+    }
   } else if (!serverInfo.iiab_cmd_service_reachable) {    
     message = "Web Server is not reachable";
-    alertMsg = "Connection to Server failed.\n Please make sure the web server is running.";
+    alertMsg = "Connection to Server failed.\n\n Please make sure the web server is running.";
   } else if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
     alertMsg = "The Gunicorn Service is not running on the server"; 
@@ -1531,6 +1520,9 @@ function calcServerInfoStatus() {
 
   displayServerCommandStatus(message);
   if (alertMsg !== "") {
+    if (serverInfo.is_resizing) {
+      alertMsg += "\n\nThe server is currently resizing the SD card. Please wait until the process is complete before attempting to connect again.";
+    } 
     alert(alertMsg);
   }
 }
@@ -1545,7 +1537,7 @@ async function getServerNonceAsync(){
     }        
   }catch(err){
     console.error(err);
-    // await getServerInfoAsync();
+    await getServerInfoAsync();
   }
 }
 
@@ -1562,7 +1554,7 @@ async function getServerPublicKeyAsync(){
   }catch(err){
     console.error(err);
     authData['serverPKey'] = '';
-    // await getServerInfoAsync();
+    await getServerInfoAsync();
   }
 }
 
@@ -1583,27 +1575,33 @@ function cmdServerLoginSubmit(){
   var credentials = $('#iiabAdminUserName').val() + ':' + $('#iiabAdminUserPassword').val();
   //$('#adminConsoleLoginModal').modal('hide');
   authData['credentials'] = credentials;
-  cmdServerLogin(credentials);
+  cmdServerLoginAsync(credentials);
 }
 
-async function cmdServerLogin(credentials){
+async function cmdServerLoginAsync(credentials){
   //credentials = "iiab-admin:g0adm1n";
   // ? kill token
 
-  var nonce64 = await getServerNonceAsync();
-  consoleLog('nonce64: ' + nonce64);
-  var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
-  $.ajax({
-    type: 'GET',
-    cache: false,
-    global: false, // don't trigger global error handler
-    url: iiabAuthService + '/login',
-    headers: {"X-IIAB-Credentials": encryptedCredentials64,
-              "X-IIAB-Nonce": nonce64,
-              "X-IIAB-ClientKey": authData.clientPubKey64}
-    //dataType: 'json'
-  })
-  .done(function( data ) {
+  var response;
+  try {
+    var nonce64 = await getServerNonceAsync();
+    consoleLog('nonce64: ' + nonce64);
+    var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
+    response = await fetch(iiabAuthService + '/login', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {"X-IIAB-Credentials": encryptedCredentials64,
+                "X-IIAB-Nonce": nonce64,
+                "X-IIAB-ClientKey": authData.clientPubKey64}
+    });
+  } catch (error) {
+    console.error('Error logging in to server:', error);
+    await getServerInfoAsync();
+    return;
+  }
+
+  if (response.ok) {
+    var data = await response.text();
     consoleLog('Login response: ' + JSON.stringify(data));
     authData['token'] = data;
     authData.keepLogin = false; // now allow form to close
@@ -1611,18 +1609,14 @@ async function cmdServerLogin(credentials){
     make_button_disabled("#LOGOUT", false);
     if (!initStat.complete)
       initPostLogin();
-
-  }).fail(function(data, textStatus, xhr) {
-    if (data.status == 403) {
+  } else {
+    if (response.status == 403) {
+      consoleLog('Login failed with status 403');
       $('#adminConsoleLoginError').html('Invalid Login');
-    } else if (data.status == 503) {
-      $('#adminConsoleLoginError').html('Server is not ready. Please try again later.');
+    } else {    
+      await getServerInfoAsync();
     }
-    //This shows status code eg. 403
-    console.log("error", data.status);
-    //This shows status message eg. Forbidden
-    console.log("STATUS: " + xhr);
-  });
+  }
 }
 
 function naclEncryptText(text, nonce64){ // nacl
