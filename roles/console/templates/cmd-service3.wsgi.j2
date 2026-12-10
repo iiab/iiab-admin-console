@@ -109,6 +109,13 @@ def application(environ, start_response):
 
     elif req_method == 'POST':
         if req_uri == iiab_cmd_service + '/cmd':
+            server_status = get_status(environ)
+            if not server_status['iiab_cmdsrv_ready']: # make sure cmdsrv is running and ready before allowing commands to be sent
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                response_body = '{"Error": "CMDSRV is not running or not ready."' + alert_param
+                return [response_body.encode()]
             if authenticate(environ):
                 response_body = handle_cmd(req_uri, environ)
                 status = '200 OK'

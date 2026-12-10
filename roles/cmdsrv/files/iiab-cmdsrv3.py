@@ -3772,7 +3772,9 @@ def init():
     read_iiab_roles_stat() # into global iiab_roles_status
 
     # Get ansible facts for localhost
+    log(syslog.LOG_INFO, 'Getting Ansible Facts')
     get_ansible_facts()
+    log(syslog.LOG_INFO, 'Getting Ansible Facts Complete')
 
      # Compute variables derived from all of the above
     compute_vars()
@@ -4248,8 +4250,10 @@ def createDaemon(pidfilename):
     #
     import resource     # Resource usage information.
     maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    # Default maximum for the number of available file descriptors.
+    MAXFD = 1024 # google quotes this pattern from OLPC copy of Chad Schroeder
 
-    # This is a bug, but no idea what the value of MAXFD should be
+    # Assume the value of MAXFD from google
     if (maxfd == resource.RLIM_INFINITY):
         maxfd = MAXFD
 
