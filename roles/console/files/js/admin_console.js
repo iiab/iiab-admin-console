@@ -99,8 +99,6 @@ var undef = undefined; // convenience variable
 var initStat = {};
 var cmdsrvWorkingModalCount = 0;
 
-// MAIN ()
-
 function main() {
 
 // Set jquery ajax calls not to cache in browser
@@ -112,6 +110,12 @@ function main() {
 
 // declare generic ajax error handler called by all .fail events
  //$( document ).ajaxError(ajaxErrhandler); 2020-05-18 took this out. Maybe was never needed?
+
+ // start the heartbeat to test connection to nginx
+ // there are numerous places where we need $.ajax to get a file
+ // we have trouble knowing when we have no connection to the server
+
+ // startHeartbeat();
 
 // get default help
   getHelp("Overview.rst");
@@ -2908,4 +2912,19 @@ function waitDeferred(msec) {
     setTimeout(function() { deferredObject.resolve();  }, msec);
 
     return deferredObject.promise();
+}
+
+function startHeartbeat(intervalMs = 5000) {
+  var heartbeatInterval = setInterval(async function() {
+    try {
+      var response = await fetch('/js-menu/menu-files/services/heart-beat.txt', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+      if (!response.ok)
+        throw new Error(`HTTP error! Status: ${response.status}`);
+      await response.text();
+    } catch (error) {
+      clearInterval(heartbeatInterval);
+      console.error('Heartbeat request failed:', error);
+      getServerInfoAsync(); // Attempt to diagnose the problem and reinitialize if necessary
+    }
+  }, intervalMs);
 }
