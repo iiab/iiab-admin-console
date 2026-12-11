@@ -16,9 +16,11 @@ location ~ ^/admin/(.*)\.php$ {
 }
 
 location /iiab-cmd-service {
-   include uwsgi_params;
-   uwsgi_pass unix:///run/uwsgi/admin-console.socket;
-   uwsgi_read_timeout {{ (iiab_cmd_service_timeout / 1000 + 10) | int }}s;
+   include proxy_params;
+   proxy_set_header X-Client-Addr $remote_addr;
+   proxy_set_header X-Server-Addr $server_addr;
+   proxy_pass http://unix:/run/admin-console/gunicorn.sock;
+   proxy_read_timeout {{ (iiab_cmd_service_timeout / 1000 + 10) | int }}s;
 }
 
 # we need a list of images for adm cons

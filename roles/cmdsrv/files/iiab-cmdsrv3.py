@@ -3760,6 +3760,8 @@ def init():
     # Read application variables from config files
     app_config()
 
+    set_ready_flag('OFF') # clear ready flag in case of crash again in case file name changed
+
     # Read vars from ansible file into global vars
     read_iiab_default_vars()
     read_iiab_local_vars()
@@ -3770,7 +3772,9 @@ def init():
     read_iiab_roles_stat() # into global iiab_roles_status
 
     # Get ansible facts for localhost
+    log(syslog.LOG_INFO, 'Getting Ansible Facts')
     get_ansible_facts()
+    log(syslog.LOG_INFO, 'Getting Ansible Facts Complete')
 
      # Compute variables derived from all of the above
     compute_vars()
@@ -4202,6 +4206,8 @@ def set_ready_flag(on_off):
     else:
         try:
             os.remove(cmdsrv_ready_file)
+        except FileNotFoundError:
+            pass
         except OSError as e:
             syslog.openlog( 'iiab_cmdsrv', 0, syslog.LOG_USER )
             syslog.syslog( syslog.LOG_ALERT, "Removing Ready file: %s [%d]" % (e.strerror, e.errno) )
@@ -4244,8 +4250,10 @@ def createDaemon(pidfilename):
     #
     import resource     # Resource usage information.
     maxfd = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+    # Default maximum for the number of available file descriptors.
+    MAXFD = 1024 # google quotes this pattern from OLPC copy of Chad Schroeder
 
-    # This is a bug, but no idea what the value of MAXFD should be
+    # Assume the value of MAXFD from google
     if (maxfd == resource.RLIM_INFINITY):
         maxfd = MAXFD
 
@@ -4271,6 +4279,11 @@ def createDaemon(pidfilename):
     return(0)
 
 # Now start the application
+
+set_ready_flag('OFF') # clear ready flag in case of crash
+# if cmdsrv was not shutdown cleanly, it can look ready before it is
+# this creates a rare and brief race condition
+
 
 if __name__ == "__main__":
 

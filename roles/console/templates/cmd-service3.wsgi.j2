@@ -11,6 +11,7 @@ import base64
 import nacl.utils
 from nacl.public import PrivateKey, PublicKey, Box
 from nacl.encoding import Base64Encoder
+from iiab.adm_lib import is_service_active
 
 cmdsrv_pid_file = "{{ cmdsrv_pid_file }}"
 cmdsrv_ready_file = "{{ cmdsrv_ready_file }}"
@@ -18,6 +19,7 @@ iiab_cmd_service = "{{ iiab_cmd_service_url }}"
 admin_console_group = "{{ admin_console_group }}"
 valid_group_list = ['sudo', admin_console_group]
 REQUEST_TIMEOUT = {{ iiab_cmd_service_timeout }}
+iiab_cmdsrv_service = 'iiab-cmdsrv.service'
 
 # for testing
 #cmdsrv_pid_file = "/run/iiab-cmdsrv.pid"
@@ -28,14 +30,14 @@ server_key_pair = None
 server_public_key64 = None # ? not needed
 server_public_key_bytes = None
 
-# Note that this does not work if uwsgi has > 1 worker
+# Keep one Gunicorn worker so nonce state remains shared across requests.
 # data global to threads but not to processes
 # stored in base64 bytes for convenience
 valid_nonces = []
 
 # not used
 # future guard against attack against already logged in machine
-# ould add expiry, ip addr OR just alway use credentials
+# could add expiry, ip addr OR just alway use credentials
 valid_tokens = []
 
 # these commands can not be issued from the front end
@@ -48,12 +50,27 @@ alert_param = ',"Alert": "True"}' # global for cmd response
 def application(environ, start_response):
     global valid_nonces
     req_method = environ['REQUEST_METHOD']
-    req_uri = environ['REQUEST_URI'].split('?')[0] # remove any cache buster
+    req_uri = environ.get('REQUEST_URI', environ.get('RAW_URI', environ.get('PATH_INFO', ''))).split('?')[0] # remove any cache buster
     #print(req_method, req_uri)
     #print(environ)
 
     if req_method == 'GET':
-        if req_uri == iiab_cmd_service + '/auth/login':
+        if req_uri == iiab_cmd_service + '/status':
+            server_status = get_status(environ)
+            response_body = json.dumps(server_status)
+            status = '200 OK'
+            response_headers = [('Content-type', 'application/json'), ('Content-Length', str(len(response_body)))]
+            start_response(status, response_headers)
+            return [response_body.encode()]
+
+        elif req_uri == iiab_cmd_service + '/auth/login':
+            # First verify that cmdsrv is running and ready
+            if not is_service_active(iiab_cmdsrv_service) or not os.path.exists(cmdsrv_ready_file):
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                return [b'']                
+
             response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
             token = ''
             status = '403 Invalid Login'
@@ -63,7 +80,7 @@ def application(environ, start_response):
                 status = '200 OK'
             #print(status)
             start_response(status, response_headers)
-            return token
+            return [token.encode()]
 
         else: # these are all gets
             response_headers = [('Content-type', 'text/plain')]
@@ -74,17 +91,17 @@ def application(environ, start_response):
             if req_uri == iiab_cmd_service + '/auth/get_pubkey':
                 print('Get Server Public Key')
                 #print(server_public_key64)
-                return server_public_key_bytes
+                return [server_public_key_bytes]
             elif req_uri == iiab_cmd_service + '/auth/get_nonce':
                 print('Get Server Nonce')
                 nonce = nacl.utils.random(Box.NONCE_SIZE)
                 #print (nonce)
                 n64 = base64.b64encode(nonce)
                 valid_nonces.append(n64)
-                return n64
+                return [n64]
             elif req_uri == iiab_cmd_service + '/auth/refresh':    # reload passwd cache. not for now as will use token
                 print('Unused Refresh Service')
-                return ''
+                return [b'']
             else:
                 response_body = dump(environ)
                 # convert string response back to bytes
@@ -92,6 +109,13 @@ def application(environ, start_response):
 
     elif req_method == 'POST':
         if req_uri == iiab_cmd_service + '/cmd':
+            server_status = get_status(environ)
+            if not server_status['iiab_cmdsrv_ready']: # make sure cmdsrv is running and ready before allowing commands to be sent
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                response_body = '{"Error": "CMDSRV is not running or not ready."' + alert_param
+                return [response_body.encode()]
             if authenticate(environ):
                 response_body = handle_cmd(req_uri, environ)
                 status = '200 OK'
@@ -103,7 +127,7 @@ def application(environ, start_response):
                 status = '403 Invalid Login'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
-                return ''
+                return [b'']
                 #return ['{"Error": "Invalid login"}'.encode()]
 
 def authenticate(environ):
@@ -207,6 +231,24 @@ def nacl_decrpt(message64, client_public_key64, nonce64):
         plaintext = b''
         decrypt_success = False
     return decrypt_success, plaintext.decode()
+
+def get_status(environ):
+    server_status = {
+        'iiab_cmdsrv_running': False,
+        'iiab_cmdsrv_ready': False,
+        'is_resizing': False,
+        'iiab_server_ip': environ.get('HTTP_X_SERVER_ADDR', environ.get('SERVER_ADDR')),
+        'iiab_client_ip': environ.get('HTTP_X_CLIENT_ADDR') or environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
+    }
+    
+    # monitor this to see if is_service_active() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
+    if is_service_active(iiab_cmdsrv_service):
+        server_status['iiab_cmdsrv_running'] = True
+        if os.path.exists(cmdsrv_ready_file):
+            server_status['iiab_cmdsrv_ready'] = True
+    if os.path.exists('/.resize-rootfs'):
+        server_status['is_resizing'] = True
+    return server_status
 
 def handle_cmd(req_uri, environ):
     start_ms = time.time()
