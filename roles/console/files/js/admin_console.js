@@ -1593,6 +1593,7 @@ async function cmdServerLoginAsync(credentials){
   // ? kill token
 
   var response;
+  var syncStat = false;
   try {
     var nonce64 = await getServerNonceAsync();
     consoleLog('nonce64: ' + nonce64);
@@ -1603,13 +1604,15 @@ async function cmdServerLoginAsync(credentials){
       headers: {"X-IIAB-Credentials": encryptedCredentials64,
                 "X-IIAB-Nonce": nonce64,
                 "X-IIAB-ClientKey": authData.clientPubKey64}
-    });
+    });    
   } catch (error) {
     console.error('Error logging in to server:', error);
     await getServerInfoAsync();
     return;
   }
-
+  if (serverInfo.iiab_cmd_service_ready == false){
+    syncStat = true;
+  }
   if (response.ok) {
     var data = await response.text();
     consoleLog('Login response: ' + JSON.stringify(data));
@@ -1624,8 +1627,11 @@ async function cmdServerLoginAsync(credentials){
       consoleLog('Login failed with status 403');
       $('#adminConsoleLoginError').html('Invalid Login');
     } else {    
-      await getServerInfoAsync();
+      syncStat = true;
     }
+  }
+  if (syncStat == true) {
+    await getServerInfoAsync();
   }
 }
 
@@ -2686,8 +2692,7 @@ function ajaxErrhandler (event, jqxhr, settings, thrownError) {
     consoleLog(cmdVerb);
     logServerCommands (cmdVerb, "failed", jqxhr.statusText);
     // see if we are connected to server
-    consoleLog(jqxhr.statusText, serverInfo.iiab_server_found);
-    //if (jqxhr.statusText == "error" && serverInfo.iiab_server_found == "TRUE"){
+    consoleLog(jqxhr.statusText);    
     if (jqxhr.statusText == "error"){
       consoleLog("calling getServerInfo");
       // this will cause a page reload
