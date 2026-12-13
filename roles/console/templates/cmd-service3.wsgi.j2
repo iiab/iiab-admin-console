@@ -11,7 +11,6 @@ import base64
 import nacl.utils
 from nacl.public import PrivateKey, PublicKey, Box
 from nacl.encoding import Base64Encoder
-from iiab.adm_lib import is_service_active
 
 cmdsrv_pid_file = "{{ cmdsrv_pid_file }}"
 cmdsrv_ready_file = "{{ cmdsrv_ready_file }}"
@@ -65,7 +64,7 @@ def application(environ, start_response):
 
         elif req_uri == iiab_cmd_service + '/auth/login':
             # First verify that cmdsrv is running and ready
-            if not is_service_active(iiab_cmdsrv_service) or not os.path.exists(cmdsrv_ready_file):
+            if not is_cmdsrv_running() or not os.path.exists(cmdsrv_ready_file):
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 status = '503 Service Unavailable'
                 start_response(status, response_headers)
@@ -241,14 +240,28 @@ def get_status(environ):
         'iiab_client_ip': environ.get('HTTP_X_CLIENT_ADDR') or environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
     }
     
-    # monitor this to see if is_service_active() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
-    if is_service_active(iiab_cmdsrv_service):
+    # monitor this to see if is_cmdsrv_running() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
+    # is-active does not work if cmdsrv is in test mode or pid was not removed after crash. 
+    if is_cmdsrv_running():
         server_status['iiab_cmdsrv_running'] = True
         if os.path.exists(cmdsrv_ready_file):
             server_status['iiab_cmdsrv_ready'] = True
     if os.path.exists('/.resize-rootfs'):
         server_status['is_resizing'] = True
     return server_status
+
+def is_cmdsrv_running():    
+    result = subprocess.run(["ps", "-ax"], capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"ps failed with code {result.returncode}: {result.stderr}")
+        rc = False
+    else:
+        matches = [
+            line for line in result.stdout.splitlines()
+            if "python" in line and "iiab-cmdsrv" in line
+        ]        
+        rc = True if matches else False
+    return rc
 
 def handle_cmd(req_uri, environ):
     start_ms = time.time()
