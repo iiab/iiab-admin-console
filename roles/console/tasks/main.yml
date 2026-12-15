@@ -13,15 +13,12 @@
     - "{{ admin_console_dir }}/htmlf"
     - "{{ admin_console_dir }}/map"
 
-- name: Install Gunicorn # ansible does not have this package for raspios
-  ansible.builtin.apt:
-    name: python3-gunicorn
-    state: present
-    update_cache: yes
-
-- name: Install Gunicorn
-  package:
-    name: python3-gunicorn
+- name: Install Gunicorn 27.0.1 with access to system site-packages
+  ansible.builtin.pip:
+    name: gunicorn==27.0.1
+    virtualenv: /usr/local/gunicorn
+    virtualenv_command: python3 -m venv
+    virtualenv_site_packages: true
     state: present
 
 - name: Gather service facts for legacy uWSGI cleanup
