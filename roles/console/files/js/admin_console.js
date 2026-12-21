@@ -1,9 +1,10 @@
 // admin_console.js
-// copyright 2021-2025 Tim Moody
+// copyright 2021-2027 Tim Moody
 // Author: Tim Moody <tim(at)timmoody(dot)com>
 
 var today = new Date();
 var dayInMs = 1000*60*60*24;
+var getServerInfoRunning = false;
 
 var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
@@ -1435,6 +1436,12 @@ function validateChangedVars(changedVars){
 // Command Service Functions
 
 async function getServerInfoAsync(timeout = 5000) {
+  if (getServerInfoRunning){
+    consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
+    return
+  }
+  getServerInfoRunning = true
+  consoleLog('In getServerInfo set getServerInfoRunning = true')
   displayServerCommandStatus("Checking Server Connection");
 
   var response;
@@ -1475,79 +1482,167 @@ async function getServerInfoAsync(timeout = 5000) {
   }
   // all Server Info checks are done, now determine the status of the server
   consoleLog(serverInfo);
+  consoleLog('starting serverInfo dialog')
   $('#sendCmdsrvWorkingModal').modal('hide');
-  calcServerInfoStatus();
+  calcServerInfoStatus(); // we only return from here by reloading a page
+  getServerInfoRunning = false // we should never get here unless there is no problem
+  consoleLog('In getServerInfo set getServerInfoRunning = false')
 }
 
 function initServerInfo() {
   // consider saving previous ip addresses
   // state returned by server
   serverInfo.iiab_server_ip = "";
-  serverInfo.last_known_iiab_server_ip = "";
+  serverInfo.last_known_iiab_server_ip = serverInfo.last_known_iiab_server_ip || "";
   serverInfo.iiab_client_ip = "";
-  serverInfo.iiab_cmdsrv_running = false;
   serverInfo.iiab_cmdsrv_ready = false;
+  serverInfo.iiab_cmdsrv_running = false;
   serverInfo.is_resizing = false;
-  // assume true until fails
-  serverInfo.iiab_cmd_service_online = true; // set false by timeout
-  serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed
-  serverInfo.iiab_cmd_service_running = true; // set false by 502
+  // are unknown until fail or succeed
+  serverInfo.iiab_cmd_service_running = ""; // set false by 502
+  serverInfo.iiab_cmd_service_reachable = ""; // set false by fetch failed
+  serverInfo.iiab_cmd_service_online = ""; // set false by timeout
 }
 
 function calcServerInfoStatus() {
 
   var message = "";
-  var alertMsg = "";
+  var detailMsg = "";
 
   if (!serverInfo.iiab_cmd_service_online){
-    message = "Server is not reachable";
-    alertMsg = "Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.";
+    message = "Server is not responding";
+    detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
-      alertMsg += "\n\nYou were previously connected to the hotspot.\n Please check if the hotspot is still available and try again.";
+      detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     }
   } else if (!serverInfo.iiab_cmd_service_reachable) {
     message = "Web Server is not reachable";
-    alertMsg = "Please make sure the web server is running.";
+    detailMsg = "Please make sure the web server is running.";
   } else if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
-    alertMsg = "The Gunicorn Service is not running on the server";
+    detailMsg = "The Gunicorn Service is not running on the server";
   } else if (!serverInfo.iiab_cmdsrv_running) {
     message = "IIAB-CMDSRV is not running";
-    alertMsg = "IIAB-CMDSRV is not running on the server";
+    detailMsg = "IIAB-CMDSRV is not running on the server";
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
-    alertMsg = "IIAB-CMDSRV is running, but not ready on the server";
+    detailMsg = "IIAB-CMDSRV is running, but not ready on the server";
   } else {
     message = "Successfully connected to Server";
   }
 
   displayServerCommandStatus(message);
-  if (alertMsg !== "") {
-    alertMsg = "Connection to Command Server failed.\n\n" + alertMsg;
+  if (detailMsg !== "") {
+    detailMsg = "Connection to Command Server failed.<BR><BR>" + detailMsg;
     if (serverInfo.is_resizing) {
-      alertMsg += "\n\nThe server is currently resizing the SD card, which can make it very slow.";
+      detailMsg += "<BR><BR>The server is currently resizing the SD card, which can make it very slow.";
     }
-    alertMsg += "\nClicking OK will reload the page to attempt to reconnect to the server.";
-    alertMsg += "\n\nOtherwise change the URL in the address bar and refresh your browser and click Cancel.";
-    var confirmReload = confirm(alertMsg);
-    if (confirmReload) {
-      // reload the page to attempt to reconnect to the server
-      // if cancel will wait for use to try another url
-      location.reload();
-    } else {
-        alertMsg = "You were previously connected to the server at " + serverInfo.last_known_iiab_server_ip
-        if (serverInfo.iiab_cmd_service_online)
-          alertMsg += "\nYou were able to connect to the server, but the command service was not running or not ready.";
-        else
-          alertMsg += "\nou were not able to connect to the server.";
-
-        alertMsg += "\nCommon URLS to try:\nhttp://box.lan"
-        alertMsg += "\nhttp://10.10.10.10"
-
-      setInterval(() => {
-        alert(alertMsg);
-      }, 2000);
+    if (serverInfo.last_known_iiab_server_ip) {
+      detailMsg += "<BR>Previously connected server address: " + serverInfo.last_known_iiab_server_ip;
     }
+    showServerInfoConnectionDialog(message, detailMsg);
+  } else {
+    var dialog = document.getElementById("ServerInfoConnection");
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
+}
+
+function showServerInfoConnectionDialog(status, detailMsg) {
+  var dialog = document.getElementById("ServerInfoConnection");
+  var urlList = document.getElementById("serverInfoRetryUrls");
+  var statusElement = document.getElementById("serverInfoConnectionStatus");
+  var detailsElement = document.getElementById("serverInfoConnectionDetails");
+  var propertiesElement = document.getElementById("serverInfoProperties");
+  var retryButton = document.getElementById("serverInfoRetryButton");
+  var retryUrls = [window.location.origin, "http://box.lan", "http://10.10.10.10"];
+  var propertyLabels = {
+    iiab_server_ip: "IIAB server IP",
+    last_known_iiab_server_ip: "Last known IIAB server IP",
+    iiab_client_ip: "Your Client IP",
+    iiab_cmdsrv_running: "Is IIAB CMDSRV running",
+    iiab_cmdsrv_ready: "Is IIAB CMDSRV ready",
+    is_resizing: "Is the server resizing",
+    iiab_cmd_service_running: "Is the IIAB command service running",
+    iiab_cmd_service_reachable: "Is the IIAB command service reachable",
+    iiab_cmd_service_online: "Is the IIAB command service online"
+  };
+
+  if (serverInfo.last_known_iiab_server_ip) {
+    var lastKnownUrl = serverInfo.last_known_iiab_server_ip;
+    if (!/^https?:\/\//i.test(lastKnownUrl)) {
+      lastKnownUrl = "http://" + lastKnownUrl;
+    }
+    retryUrls.unshift(lastKnownUrl);
+  }
+
+  retryUrls = retryUrls.map(function(url) {
+    var retryUrl = new URL(url, window.location.origin);
+    retryUrl.pathname = retryUrl.pathname.replace(/\/+$/, "");
+    if (!/\/admin$/i.test(retryUrl.pathname)) {
+      retryUrl.pathname += "admin";
+    }
+    return retryUrl.href;
+  });
+
+  statusElement.textContent = status;
+  detailsElement.textContent = "";
+  detailMsg.split(/<BR>/i).forEach(function(line, index) {
+    if (index > 0) {
+      detailsElement.appendChild(document.createElement("br"));
+    }
+    detailsElement.appendChild(document.createTextNode(line));
+  });
+  propertiesElement.textContent = "";
+  Object.keys(serverInfo).forEach(function(property) {
+    var row = document.createElement("tr");
+    var name = document.createElement("th");
+    var value = document.createElement("td");
+    var propertyValue = serverInfo[property];
+
+    name.scope = "row";
+    name.textContent = propertyLabels[property] || property
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, function(character) { return character.toUpperCase(); })
+      .replace(/\bIiab\b/g, "IIAB")
+      .replace(/\bCmdsrv\b/g, "CMDSRV")
+      .replace(/\bIp\b/g, "IP");
+    value.style.fontWeight = "bold";
+    value.textContent = /(?:^|_)ip(?:_|$)/i.test(property) && propertyValue === "" ? "???" :
+      (typeof propertyValue === "boolean" ? (propertyValue ? "YES" : "NO") :
+      (propertyValue === undefined ? "undefined" :
+        (propertyValue !== null && typeof propertyValue === "object" ?
+          JSON.stringify(propertyValue) : String(propertyValue))));
+    row.appendChild(name);
+    row.appendChild(value);
+    propertiesElement.appendChild(row);
+  });
+  urlList.textContent = "";
+  retryUrls = retryUrls.filter(function(url, index) {
+    return retryUrls.indexOf(url) === index;
+  });
+  retryUrls.forEach(function(url, index) {
+    var label = document.createElement("label");
+    var radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "serverInfoRetryUrl";
+    radio.value = url;
+    radio.checked = index === 0;
+    label.appendChild(radio);
+    label.appendChild(document.createTextNode(" " + url));
+    urlList.appendChild(label);
+    urlList.appendChild(document.createElement("br"));
+  });
+
+  retryButton.onclick = function() {
+    var selectedUrl = dialog.querySelector('input[name="serverInfoRetryUrl"]:checked');
+    if (selectedUrl) {
+      window.location.assign(selectedUrl.value);
+    }
+  };
+  if (!dialog.open) {
+    dialog.showModal();
   }
 }
 
@@ -2787,7 +2882,7 @@ function displayServerCommandStatus (msg)
 
 // Init Functions
 
-function init (loginMsg='')
+async function init (loginMsg='')
 {
   //$('#initDataModal').modal('show');
 
@@ -2798,7 +2893,7 @@ function init (loginMsg='')
 
   displayServerCommandStatus("Starting init");
 
-  getServerInfoAsync(); // see if we can connect
+  await getServerInfoAsync(); // see if we can connect
 
   // generate client public/private keys
   authData['clientKeyPair'] = nacl.box.keyPair();
