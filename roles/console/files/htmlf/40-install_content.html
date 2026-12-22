@@ -83,12 +83,31 @@
           <div id = "PresetList"></div>
 
           <button id="INST-CONTENT-PRESET" type="button" class="btn btn-lg btn-primary">Install Selected Collection</button>
+          &nbsp;&nbsp;
+          <button type="button" class="btn btn-lg btn-primary" onclick="customizePreset()">Customize</button>
           <p></p>
           <b>*</b> Some content in these collections may have more restrictive licenses than you'd prefer.
           If so, select the specific content you need using other Install Content menu options.
           Alternatively, you can remove content that was automatically installed.
         </div>
 
+        <div class="tab-pane" id="instConCustomize">
+          <!-- Start instConCustomize Submenu Option Pane -->
+          <h2>Customize Collection: <span id="customizePresetName"></span></h2>
+          <p>Uncheck items you don't want to install. The storage total updates as you make changes.</p>
+          <div class="row">
+            <div class="col-sm-3"><span id="customizeTotalDiskSpace">Total Storage: </span></div>
+            <div class="col-sm-3"><span id="customizeAvailDiskSpace">Available Storage: </span></div>
+            <div class="col-sm-3"><span id="customizeReqdDiskSpace">Selected: </span></div>
+          </div>
+          <p></p>
+          <div id="presetCustomizeList"></div>
+          <p></p>
+          <button type="button" class="btn btn-lg btn-default" onclick="backToPresets()">Back</button>
+          &nbsp;&nbsp;
+          <button id="INST-CUSTOM-PRESET" type="button" class="btn btn-lg btn-primary">Install Selected Items</button>
+        </div>
+        <!--  End instConCustomize Submenu Option Pane -->
 
         <!--  End instConPresets Submenu Option Pane -->
 

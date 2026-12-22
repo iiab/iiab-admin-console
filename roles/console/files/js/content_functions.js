@@ -222,6 +222,108 @@ function updatePresetSpace(cb){
   procPresetStorage();
 }
 
+var customizePresetId = '';
+
+function customizePreset() {
+  var presetId = $("#instConPresets input[type='radio']:checked").val();
+  if (!presetId) {
+    alert("Please select a collection first.");
+    return;
+  }
+  customizePresetId = presetId;
+  var cmd_args = {'preset_id': presetId};
+  var cmd = "GET-PRESET-DETAIL " + JSON.stringify(cmd_args);
+  sendCmdSrvCmd(cmd, procPresetDetail);
+}
+
+function procPresetDetail(data) {
+  var presetName = presetList[customizePresetId] ? presetList[customizePresetId].name : customizePresetId;
+  $("#customizePresetName").text(presetName);
+
+  var sections = [
+    {key: 'zims',             label: 'ZIM File'},
+    {key: 'modules',          label: 'OER2Go Module'},
+    {key: 'maps',             label: 'Map'},
+    {key: 'kolibri_channels', label: 'Kolibri Channel'}
+  ];
+
+  var html = '<table class="table table-striped"><thead><tr>';
+  html += '<th></th><th>Content</th><th style="text-align:right">Size</th>';
+  html += '</tr></thead><tbody>';
+
+  for (var s = 0; s < sections.length; s++) {
+    var sec = sections[s];
+    var items = data[sec.key] || [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var sizeStr = item.size_k > 0 ? readableSize(item.size_k) : '(size unknown)';
+      html += '<tr><td><input type="checkbox" class="preset-item-cb"';
+      html += ' data-type="' + sec.key + '"';
+      html += ' data-id="' + item.id + '"';
+      html += ' data-size="' + item.size_k + '"';
+      html += ' checked onchange="updateCustomizeTotal()"></td>';
+      html += '<td>[' + sec.label + '] ' + item.title + '</td>';
+      html += '<td style="text-align:right">' + sizeStr + '</td>';
+      html += '</tr>';
+    }
+  }
+  html += '</tbody></table>';
+  $("#presetCustomizeList").html(html);
+
+  $('#installContentOptions .tab-pane').removeClass('active');
+  $('#instConCustomize').addClass('active');
+  updateCustomizeTotal();
+}
+
+function updateCustomizeTotal() {
+  var totalK = 0;
+  $(".preset-item-cb:checked").each(function() {
+    totalK += parseInt($(this).data('size')) || 0;
+  });
+
+  var internalSpace = calcLibraryDiskSpace();
+  var availableSpace = Number(internalSpace.availableSpace);
+  var usedSpace = Number(internalSpace.usedSpace);
+  var warningStyle = '';
+  if (totalK / availableSpace > 0.85) warningStyle = ' style="color: darkorange;"';
+  if (totalK > availableSpace) warningStyle = ' style="color: red;"';
+
+  $("#customizeTotalDiskSpace").html('Total Storage: <b>' + readableSize(usedSpace + availableSpace) + '</b>');
+  $("#customizeAvailDiskSpace").html('Available Storage: <b>' + readableSize(availableSpace) + '</b>');
+  $("#customizeReqdDiskSpace").html('Selected: <b><span' + warningStyle + '>' + readableSize(totalK) + '</span></b>');
+}
+
+function backToPresets() {
+  $('#installContentOptions .tab-pane').removeClass('active');
+  $('#instConPresets').addClass('active');
+}
+
+function installCustomPreset() {
+  var includeZims = [];
+  var includeModules = [];
+  var includeMaps = [];
+  var includeKolibriChannels = [];
+
+  $(".preset-item-cb:checked").each(function() {
+    var type = $(this).data('type');
+    var id = $(this).data('id');
+    if (type === 'zims') includeZims.push(id);
+    else if (type === 'modules') includeModules.push(id);
+    else if (type === 'maps') includeMaps.push(id);
+    else if (type === 'kolibri_channels') includeKolibriChannels.push(id);
+  });
+
+  var cmd_args = {
+    'preset_id': customizePresetId,
+    'include_zims': includeZims,
+    'include_modules': includeModules,
+    'include_maps': includeMaps,
+    'include_kolibri_channels': includeKolibriChannels
+  };
+  var cmd = "INST-PRESETS " + JSON.stringify(cmd_args);
+  sendCmdSrvCmd(cmd, genericCmdHandler, "INST-CONTENT-PRESET");
+}
+
 
 function installPreset(presetId){
   var command = "INST-PRESETS";
