@@ -342,6 +342,33 @@ function instContentButtonsEvents() {
     alert ("Selected Preset Installation Started.\n\nPlease view Utilities->Display Job Status to see the results.");
   });
 
+  $("#INST-CUSTOM-PRESET").click(function(){
+    var internalSpace = calcLibraryDiskSpace();
+    var availableSpace = Number(internalSpace.availableSpace);
+    var usedSpace = Number(internalSpace.usedSpace);
+    var totalSpace = usedSpace + availableSpace;
+    var selectedK = 0;
+    $(".preset-item-cb:checked").each(function() {
+      selectedK += parseInt($(this).data('size')) || 0;
+    });
+
+    if (selectedK >= totalSpace) {
+      alert('There is not enough Storage Space for the selected items.');
+      return;
+    }
+    if (selectedK + 5 * 1024 * 1024 > totalSpace) {
+      alert('The Storage Space is too tight for the selected items.');
+      return;
+    }
+    if (selectedK > availableSpace) {
+      if (!confirm('There is not enough Available Storage Space for the selected items.\nIf this preset has not already been partially installed\nPLEASE CANCEL'))
+        return;
+    }
+
+    installCustomPreset();
+    alert("Customized Collection Installation Started.\n\nPlease view Utilities->Display Job Status to see the results.");
+  });
+
   $("#INST-ZIMS").click(function(){
     var zim_id;
     make_button_disabled("#INST-ZIMS", true);

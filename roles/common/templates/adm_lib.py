@@ -48,7 +48,7 @@ def read_library_xml(lib_xml_file, kiwix_exclude_attr=["favicon"]):
     for zim_id, zim in zims_installed.items():
         if 'path' in zim:
             zim['file_name'] = path_to_file_name(zim['path'])
-            zim['perma_ref'] = iiab.calc_zim_perma_ref(zim['path'])
+            zim['perma_ref'] = iiab.calc_perma_ref(zim['path'])
             file_to_id_map[zim['file_name']] = zim_id
     return zims_installed, file_to_id_map
 

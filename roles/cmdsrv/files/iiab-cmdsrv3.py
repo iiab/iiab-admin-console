@@ -764,6 +764,7 @@ def cmd_handler(cmd_msg):
         "GET-KIWIX-CAT": {"funct": get_kiwix_catalog, "inet_req": True},
         "GET-ZIM-STAT": {"funct": get_zim_stat, "inet_req": False},
         "GET-PRESET-LIST": {"funct": get_preset_list, "inet_req": False},
+        "GET-PRESET-DETAIL": {"funct": get_preset_detail, "inet_req": False},
         "INST-PRESETS": {"funct": install_presets, "inet_req": True},
         "INST-ZIMS": {"funct": install_zims, "inet_req": True},
         "GET-UPGRADEABLE-ZIMS": {"funct": get_upgradeable_zims, "inet_req": False},
@@ -2344,6 +2345,77 @@ def get_preset_list(cmd_info):
     resp = json.dumps(preset_dict)
     return (resp)
 
+def get_preset_detail(cmd_info):
+    if 'cmd_args' not in cmd_info:
+        return cmd_malformed(cmd_info['cmd'])
+    preset_id = cmd_info['cmd_args'].get('preset_id', '')
+    if not preset_id:
+        return cmd_malformed(cmd_info['cmd'])
+
+    src_dir = 'presets/' + preset_id + '/'
+    if not os.path.isdir(src_dir):
+        return cmd_error(cmd='GET-PRESET-DETAIL', msg='Preset not found.')
+
+    try:
+        content = adm.read_json(src_dir + 'content.json')
+    except:
+        return cmd_error(cmd='GET-PRESET-DETAIL', msg='Preset content.json has errors.')
+
+    # Pick most recent for each perma_ref
+    perma_ref_idx = {}
+    for zim_id, zim in kiwix_catalog.items():
+        pr = zim.get('perma_ref', '')
+        if not pr:
+            continue
+        url = zim.get('url', '').split('.meta')[0]
+        if pr not in perma_ref_idx or url > perma_ref_idx[pr]['url']:
+            perma_ref_idx[pr] = {
+                'title': zim.get('title', pr),
+                'size_k': int(zim.get('size', 0)),
+                'url': url
+            }
+
+    zims = []
+    for pr in content.get('zims', []):
+        entry = perma_ref_idx.get(pr, {})
+        zims.append({'id': pr, 'title': entry.get('title', pr), 'size_k': entry.get('size_k', 0)})
+
+    modules = []
+    for mod_id in content.get('modules', []):
+        mod = oer2go_catalog.get(mod_id, {})
+        modules.append({'id': mod_id, 'title': mod.get('title', mod_id), 'size_k': int(mod.get('ksize', 0))})
+
+    maps = []
+    for map_id in content.get('maps', []):
+        m = maps_catalog.get(map_id, {})
+        maps.append({'id': map_id, 'title': m.get('title', map_id), 'size_k': int(m.get('size', 0)) // 1024})
+
+    kolibri_size_map = {}
+    kolibri_db = '/library/kolibri/db.sqlite3'
+    if os.path.exists(kolibri_db):
+        try:
+            conn = sqlite3.connect(kolibri_db)
+            rows = conn.execute('SELECT id, name, published_size FROM content_channelmetadata').fetchall()
+            conn.close()
+            for row in rows:
+                if row[2]:
+                    kolibri_size_map[row[0]] = {'size_k': int(row[2]) // 1024, 'title': row[1]}
+        except Exception:
+            pass
+
+    kolibri_channels = []
+    for ch in content.get('kolibri', {}).get('channels', []):
+        cid = ch['channel_id']
+        meta = kolibri_size_map.get(cid, {})
+        kolibri_channels.append({
+            'id': cid,
+            'title': meta.get('title', 'Kolibri: ' + cid[:8] + '...'),
+            'size_k': meta.get('size_k', 0),
+            'node_id': ch.get('node_id', '')
+        })
+
+    return json.dumps({'preset_id': preset_id, 'zims': zims, 'modules': modules, 'maps': maps, 'kolibri_channels': kolibri_channels})
+
 def install_presets(cmd_info):
     # first pass we will just call various command handlers and evaluate resp
     # INST-PRESETS '{"cmd_args":{"preset_id":"test"}}'
@@ -2379,6 +2451,21 @@ def install_presets(cmd_info):
     needed_services = []
     kolibri_content = content.get('kolibri', {})
     kolibri_channels = kolibri_content.get('channels', [])
+
+    # Apply include filters if present (from customize screen)
+    cmd_args_inner = cmd_info.get('cmd_args', {})
+    if 'include_zims' in cmd_args_inner:
+        include_set = set(cmd_args_inner['include_zims'])
+        zim_list = [z for z in zim_list if z in include_set]
+    if 'include_modules' in cmd_args_inner:
+        include_set = set(cmd_args_inner['include_modules'])
+        module_list = [m for m in module_list if m in include_set]
+    if 'include_maps' in cmd_args_inner:
+        include_set = set(cmd_args_inner['include_maps'])
+        map_list = [m for m in map_list if m in include_set]
+    if 'include_kolibri_channels' in cmd_args_inner:
+        include_ids = set(cmd_args_inner['include_kolibri_channels'])
+        kolibri_channels = [ch for ch in kolibri_channels if ch['channel_id'] in include_ids]
 
     if len(zim_list) > 0:
         if planned_vars['kiwix_install'] != True or planned_vars['kiwix_enabled'] != True:
@@ -2432,7 +2519,6 @@ def install_presets(cmd_info):
     lib_xml_file = zim_dir + "/library.xml"
     zims_installed = read_library_xml(lib_xml_file)
 
-    zim_list = content['zims']
     perma_ref_idx = {}
     for zim_id in kiwix_catalog:
         if kiwix_catalog[zim_id]['perma_ref'] in zim_list:
@@ -2445,11 +2531,11 @@ def install_presets(cmd_info):
                 if url > perma_ref_idx[perma_ref]['url']:
                     perma_ref_idx[perma_ref] = {'id': zim_id, 'url': url}
 
-    zim_cmd_info = cmd_info
     for ref in perma_ref_idx:
         if perma_ref_idx[ref]['id'] in zims_installed:
             log(syslog.LOG_INFO, 'Skipping already installed ' + ref)
             continue # skip already installed zims
+        zim_cmd_info = cmd_info
         zim_cmd_info['cmd'] ='INST-ZIM'
         zim_cmd_info['cmd_args'] = {'zim_id': perma_ref_idx[ref]['id']}
         zim_cmd_info = pseudo_cmd_handler(zim_cmd_info)
@@ -2458,9 +2544,8 @@ def install_presets(cmd_info):
 
     # modules
 
-    module_cmd_info = cmd_info
-    module_list = content['modules']
     for module in module_list:
+        module_cmd_info = cmd_info
         module_cmd_info['cmd'] = 'INST-OER2GO-MOD'
         module_cmd_info['cmd_args'] = {'moddir': module}
         module_cmd_info = pseudo_cmd_handler(module_cmd_info)
@@ -2469,7 +2554,6 @@ def install_presets(cmd_info):
 
     # maps
     map_cmd_info = cmd_info
-    map_list = content['maps']
     for map in map_list:
         map_cmd_info = cmd_info
         map_cmd_info['cmd'] = 'INST-OSM-VECT-SET'
