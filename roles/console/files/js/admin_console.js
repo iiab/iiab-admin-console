@@ -366,6 +366,7 @@ function instContentButtonsEvents() {
     }
 
     installCustomPreset();
+    alert("Customized Collection Installation Started.\n\nPlease view Utilities->Display Job Status to see the results.");
   });
 
   $("#INST-ZIMS").click(function(){
