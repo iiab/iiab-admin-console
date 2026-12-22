@@ -74,6 +74,14 @@
   with_fileglob:
         - htmlf/*
 
+- name: Copy probe file
+  copy:
+    src: probe.txt
+    dest: "{{ doc_root }}/probe.txt"
+    mode: '0644'
+    owner: www-data
+    group: www-data
+
 - name: Install admin-console config file for web server (now only supports nginx)
   template:
     src: admin-console-nginx.conf.j2

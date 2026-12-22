@@ -371,9 +371,11 @@
 		<!-- Server connection status and retry options -->
 		<dialog id="ServerInfoConnection" aria-labelledby="serverInfoConnectionTitle"
 			style="border: 2px solid red; border-radius: 12px;">
-			<h2 id="serverInfoConnectionTitle">Server Connection Failed</h2>
+			<h2 id="serverInfoConnectionTitle" style="text-align: center;">Server Connection Failed</h2>
 			<p id="serverInfoConnectionStatus" role="status"></p>
 			<p id="serverInfoConnectionDetails" style="white-space: pre-line;"></p>
+			<h3>Server Connection Failed URLs</h3>
+			<p id="serverInfoFailedURLs" style="white-space: pre-line;"></p>
 			<h3>Server Info Properties</h3>
 			<table>
 				<tbody id="serverInfoProperties"></tbody>

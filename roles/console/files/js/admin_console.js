@@ -92,7 +92,8 @@ var rpiThrottleStates = {
 
 // defaults for ip addr of server and other info returned from the status endpoint
 var serverInfo = {}; // initialize on first use, not here.  This is set in getServerInfo() and used in init() and other places
-//var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmd_service_running":false,"iiab_cmdsrv_running":false,"iiab_cmdsrv_ready":false};
+serverInfo['failedUrls'] = [];
+
 var authData = {};
 authData['keepLogin'] = true; // don't allow closing of login form
 var is_rpi = false;
@@ -1435,10 +1436,6 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
-function sleep(ms) {
-	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function getServerInfoAsync(timeout = 5000) {
   while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
@@ -1451,8 +1448,16 @@ async function getServerInfoAsync(timeout = 5000) {
   var response;
   var data;
 
-  initServerInfo();
   $('#sendCmdsrvWorkingModal').modal('show');
+  if (!(await checkServerConnection())) {
+    $('#sendCmdsrvWorkingModal').modal('hide');
+    drawConnectionDialog();
+    getServerInfoRunning = false;
+    consoleLog('Heartbeat check failed; skipping server status request');
+    return false;
+  }
+
+  initServerInfo();
   try {
     response = await fetch(iiabServiceStatus, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
     if (response.ok) {
@@ -1488,7 +1493,7 @@ async function getServerInfoAsync(timeout = 5000) {
   consoleLog(serverInfo);
   consoleLog('starting serverInfo dialog')
   $('#sendCmdsrvWorkingModal').modal('hide');
-  calcServerInfoStatus(); // we only return from here by reloading a page
+  drawConnectionDialog(); // we only return from here by reloading a page
   getServerInfoRunning = false // we should never get here unless there is no problem
   consoleLog('In getServerInfo set getServerInfoRunning = false')
 }
@@ -1506,6 +1511,18 @@ function initServerInfo() {
   serverInfo.iiab_cmd_service_running = true; // set false by 502
   serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed
   serverInfo.iiab_cmd_service_online = true; // set false by timeout
+}
+
+function drawConnectionDialog(){
+  var status = calcServerInfoStatus();
+  if (status.detailMsg) {
+    showServerInfoConnectionDialog(status.message, status.detailMsg);
+  } else {
+    var dialog = document.getElementById("ServerInfoConnection");
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
 }
 
 function calcServerInfoStatus() {
@@ -1545,13 +1562,8 @@ function calcServerInfoStatus() {
     if (serverInfo.last_known_iiab_server_ip) {
       detailMsg += "<BR>Previously connected server address: " + serverInfo.last_known_iiab_server_ip;
     }
-    showServerInfoConnectionDialog(message, detailMsg);
-  } else {
-    var dialog = document.getElementById("ServerInfoConnection");
-    if (dialog.open) {
-      dialog.close();
-    }
   }
+  return { message: message, detailMsg: detailMsg };
 }
 
 function showServerInfoConnectionDialog(status, detailMsg) {
@@ -1599,8 +1611,13 @@ function showServerInfoConnectionDialog(status, detailMsg) {
     }
     detailsElement.appendChild(document.createTextNode(line));
   });
+  document.getElementById("serverInfoFailedURLs").textContent =
+    (serverInfo.failedUrls || []).join("\n");
   propertiesElement.textContent = "";
   Object.keys(serverInfo).forEach(function(property) {
+    if (property === "failedUrls") {
+      return;
+    }
     var row = document.createElement("tr");
     var name = document.createElement("th");
     var value = document.createElement("td");
@@ -1640,10 +1657,12 @@ function showServerInfoConnectionDialog(status, detailMsg) {
     urlList.appendChild(document.createElement("br"));
   });
 
-  retryButton.onclick = function() {
+  retryButton.onclick = async function() {
     var selectedUrl = dialog.querySelector('input[name="serverInfoRetryUrl"]:checked');
-    if (selectedUrl) {
+    if (selectedUrl && await checkServerConnection(selectedUrl.value)) {
       window.location.assign(selectedUrl.value);
+    } else {
+      drawConnectionDialog();
     }
   };
   if (!dialog.open) {
@@ -3048,6 +3067,10 @@ function waitDeferred(msec) {
     return deferredObject.promise();
 }
 
+function sleep(ms) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function startHeartbeat(intervalMs = 5000) {
   var heartbeatInterval = setInterval(async function() {
     try {
@@ -3061,4 +3084,31 @@ function startHeartbeat(intervalMs = 5000) {
       getServerInfoAsync(); // Attempt to diagnose the problem and reinitialize if necessary
     }
   }, intervalMs);
+}
+
+async function checkServerConnection(url = window.location.origin + '/probe.txt'){
+  try {
+    var response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    if (!response.ok)
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    return true;
+    } catch (error) {
+      consoleLog('Heartbeat request failed:', error);
+      if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
+        serverInfo.iiab_cmd_service_online = true;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(heartbeatUrl + ' - Rejected');
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+
+      }
+      if (error.name === 'TimeoutError') {
+        serverInfo.iiab_cmd_service_online = false;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(heartbeatUrl + ' - No Connection');
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+      }
+      return false;
+    }
 }
