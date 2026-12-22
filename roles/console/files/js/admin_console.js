@@ -113,11 +113,11 @@ function main() {
 // declare generic ajax error handler called by all .fail events
  //$( document ).ajaxError(ajaxErrhandler); 2020-05-18 took this out. Maybe was never needed?
 
- // start the heartbeat to test connection to nginx
+ // start the Probe to test connection to nginx
  // there are numerous places where we need $.ajax to get a file
  // we have trouble knowing when we have no connection to the server
 
- // startHeartbeat();
+ // startProbe();
 
 // get default help
   getHelp("Overview.rst");
@@ -1453,7 +1453,7 @@ async function getServerInfoAsync(timeout = 5000) {
     $('#sendCmdsrvWorkingModal').modal('hide');
     drawConnectionDialog();
     getServerInfoRunning = false;
-    consoleLog('Heartbeat check failed; skipping server status request');
+    consoleLog('Probe check failed; skipping server status request');
     return false;
   }
 
@@ -3071,17 +3071,11 @@ function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function startHeartbeat(intervalMs = 5000) {
-  var heartbeatInterval = setInterval(async function() {
-    try {
-      var response = await fetch('/js-menu/menu-files/services/heart-beat.txt', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
-      if (!response.ok)
-        throw new Error(`HTTP error! Status: ${response.status}`);
-      await response.text();
-    } catch (error) {
-      clearInterval(heartbeatInterval);
-      consoleLog('Heartbeat request failed:', error);
-      getServerInfoAsync(); // Attempt to diagnose the problem and reinitialize if necessary
+function startProbe(intervalMs = 5000) {
+  var probeInterval = setInterval(async function() {
+    if (!(await checkServerConnection())) {
+      clearInterval(probeInterval);
+      await getServerInfoAsync();
     }
   }, intervalMs);
 }
@@ -3093,11 +3087,11 @@ async function checkServerConnection(url = window.location.origin + '/probe.txt'
       throw new Error(`HTTP error! Status: ${response.status}`);
     return true;
     } catch (error) {
-      consoleLog('Heartbeat request failed:', error);
+      consoleLog('Probe request failed:', error);
       if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
         serverInfo.iiab_cmd_service_online = true;
         serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(heartbeatUrl + ' - Rejected');
+        serverInfo.failedUrls.unshift(url + ' - Rejected');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
 
@@ -3105,7 +3099,7 @@ async function checkServerConnection(url = window.location.origin + '/probe.txt'
       if (error.name === 'TimeoutError') {
         serverInfo.iiab_cmd_service_online = false;
         serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(heartbeatUrl + ' - No Connection');
+        serverInfo.failedUrls.unshift(url + ' - No Connection');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
       }
