@@ -321,7 +321,7 @@ function installCustomPreset() {
     'include_kolibri_channels': includeKolibriChannels
   };
   var cmd = "INST-PRESETS " + JSON.stringify(cmd_args);
-  sendCmdSrvCmd(cmd, genericCmdHandler, "INST-CONTENT-PRESET");
+  sendCmdSrvCmd(cmd, genericCmdHandler, "INST-CUSTOM-PRESET");
 }
 
 
