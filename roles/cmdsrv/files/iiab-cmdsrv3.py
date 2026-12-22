@@ -2390,12 +2390,27 @@ def get_preset_detail(cmd_info):
         m = maps_catalog.get(map_id, {})
         maps.append({'id': map_id, 'title': m.get('title', map_id), 'size_k': int(m.get('size', 0)) // 1024})
 
+    kolibri_size_map = {}
+    kolibri_db = '/library/kolibri/db.sqlite3'
+    if os.path.exists(kolibri_db):
+        try:
+            conn = sqlite3.connect(kolibri_db)
+            rows = conn.execute('SELECT id, name, published_size FROM content_channelmetadata').fetchall()
+            conn.close()
+            for row in rows:
+                if row[2]:
+                    kolibri_size_map[row[0]] = {'size_k': int(row[2]) // 1024, 'title': row[1]}
+        except Exception:
+            pass
+
     kolibri_channels = []
     for ch in content.get('kolibri', {}).get('channels', []):
+        cid = ch['channel_id']
+        meta = kolibri_size_map.get(cid, {})
         kolibri_channels.append({
-            'id': ch['channel_id'],
-            'title': 'Kolibri: ' + ch['channel_id'][:8] + '...',
-            'size_k': 0,
+            'id': cid,
+            'title': meta.get('title', 'Kolibri: ' + cid[:8] + '...'),
+            'size_k': meta.get('size_k', 0),
             'node_id': ch.get('node_id', '')
         })
 
