@@ -1435,10 +1435,14 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
+function sleep(ms) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function getServerInfoAsync(timeout = 5000) {
-  if (getServerInfoRunning){
+  while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
-    return
+    await sleep(1000) // wait some milliseconds before trying again
   }
   getServerInfoRunning = true
   consoleLog('In getServerInfo set getServerInfoRunning = true')
@@ -1499,9 +1503,9 @@ function initServerInfo() {
   serverInfo.iiab_cmdsrv_running = false;
   serverInfo.is_resizing = false;
   // are unknown until fail or succeed
-  serverInfo.iiab_cmd_service_running = ""; // set false by 502
-  serverInfo.iiab_cmd_service_reachable = ""; // set false by fetch failed
-  serverInfo.iiab_cmd_service_online = ""; // set false by timeout
+  serverInfo.iiab_cmd_service_running = true; // set false by 502
+  serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed
+  serverInfo.iiab_cmd_service_online = true; // set false by timeout
 }
 
 function calcServerInfoStatus() {
@@ -1512,6 +1516,7 @@ function calcServerInfoStatus() {
   if (!serverInfo.iiab_cmd_service_online){
     message = "Server is not responding";
     detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
+    detailMsg += "<BR><BR>Try to refresh your browser or select a url below and click Retry. This popup may diappear if the server is completely unreachable.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     }
@@ -1655,8 +1660,10 @@ async function getServerNonceAsync(){
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
   }catch(err){
-    console.error(err);
-    await getServerInfoAsync();
+    consoleLog('in get nonce catch')
+    consoleLog('error: ', err);
+    //await getServerInfoAsync();
+    return null;
   }
 }
 
@@ -1671,7 +1678,7 @@ async function getServerPublicKeyAsync(){
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
   }catch(err){
-    console.error(err);
+    consoleLog(err);
     authData['serverPKey'] = '';
     await getServerInfoAsync();
   }
@@ -1702,9 +1709,14 @@ async function cmdServerLoginAsync(credentials){
   // ? kill token
 
   var response;
-  var syncStat = false;
+  var syncStat = false; // should sync server info status
+  consoleLog('starting login')
   try {
     var nonce64 = await getServerNonceAsync();
+    if (nonce64 == null){
+      consoleLog ('Failed to get Nonce from Server');
+      return getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    }
     consoleLog('nonce64: ' + nonce64);
     var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
     response = await fetch(iiabAuthService + '/login', {
@@ -1715,11 +1727,10 @@ async function cmdServerLoginAsync(credentials){
                 "X-IIAB-ClientKey": authData.clientPubKey64}
     });
   } catch (error) {
-    console.error('Error logging in to server:', error);
-    await getServerInfoAsync();
-    return;
+    consoleLog('Error logging in to server:', error);
+    return getServerInfoAsync();
   }
-  if (serverInfo.iiab_cmd_service_ready == false){
+  if (serverInfo.iiab_cmdsrv_ready == false){ // S.B cmdsrv_ready or cmd_service_running
     syncStat = true;
   }
   if (response.ok) {
@@ -2670,7 +2681,13 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
   //	return deferredObject.reject();
   //}
 
+  consoleLog('In sendCmdSrvCmd')
+  var resp = null;
   var nonce64 = await getServerNonceAsync();
+  if (nonce64 == null){
+    logServerCommands (cmdVerb, 'Failed to get Nonce from Server');
+    return getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+  }
   var encryptedCredentials64 = naclEncryptText(authData.credentials, nonce64);
   var cmdVerb = command.split(" ")[0];
   // the ajax call escapes special characters, but converts space to plus sign
@@ -2694,7 +2711,7 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
     make_button_disabled('#' + buttonId, true);
     setCmdsrvWorkingModalOn();
 
-  var resp = $.ajax({
+  resp = $.ajax({
     type: 'POST',
     url: iiabCmdService,
     headers: {"X-IIAB-Credentials": encryptedCredentials64,
@@ -2902,7 +2919,7 @@ async function init (loginMsg='')
   authData.keepLogin = true;
 
   if (!getServerPublicKeyAsync()) {
-    return
+    return getServerInfoAsync();
   }
 
   launchcmdServerLoginForm(loginMsg); //force login
@@ -3040,7 +3057,7 @@ function startHeartbeat(intervalMs = 5000) {
       await response.text();
     } catch (error) {
       clearInterval(heartbeatInterval);
-      console.error('Heartbeat request failed:', error);
+      consoleLog('Heartbeat request failed:', error);
       getServerInfoAsync(); // Attempt to diagnose the problem and reinitialize if necessary
     }
   }, intervalMs);
