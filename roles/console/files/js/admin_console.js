@@ -10,7 +10,7 @@ var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
 var iiabCmdService = "/iiab-cmd-service/cmd";
 var iiabAuthService = "/iiab-cmd-service/auth";
-var iiabServiceStatus = "/iiab-cmd-service/status";
+var iiabStatusService = "/iiab-cmd-service/status";
 var adminConfig = {}; // cmdsrv config values
 var ansibleFacts = {};
 var ansibleTagsStr = "";
@@ -1436,7 +1436,7 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
-async function getServerInfoAsync(timeout = 5000) {
+async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) {
   while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
     await sleep(1000) // wait some milliseconds before trying again
@@ -1449,7 +1449,7 @@ async function getServerInfoAsync(timeout = 5000) {
   var data;
 
   $('#sendCmdsrvWorkingModal').modal('show');
-  if (!(await checkServerConnection())) {
+  if (!(await checkServerConnection(probeUrl, probeTimeout))) {
     $('#sendCmdsrvWorkingModal').modal('hide');
     drawConnectionDialog();
     getServerInfoRunning = false;
@@ -1459,7 +1459,7 @@ async function getServerInfoAsync(timeout = 5000) {
 
   initServerInfo();
   try {
-    response = await fetch(iiabServiceStatus, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+    response = await fetch(iiabStatusService, { cache: 'no-store', signal: AbortSignal.timeout(statusTimeout) });
     if (response.ok) {
       data = await response.json();
       serverInfo.iiab_server_ip = data.iiab_server_ip;
