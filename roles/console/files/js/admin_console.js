@@ -1436,7 +1436,7 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
-async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=2000, statusTimeout = 5000) {
+async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) {
   while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
     await sleep(1000) // wait some milliseconds before trying again
@@ -1583,10 +1583,23 @@ function showServerInfoConnectionDialog(status, detailMsg) {
     iiab_cmdsrv_running: "Is IIAB CMDSRV running",
     iiab_cmdsrv_ready: "Is IIAB CMDSRV ready",
     is_resizing: "Is the server resizing",
+    iiab_hostapd_running: "Is the IIAB Hotspot On",
     iiab_cmd_service_running: "Is the IIAB command service running",
     iiab_cmd_service_reachable: "Is the IIAB command service reachable",
     iiab_cmd_service_online: "Is the IIAB command service online"
   };
+  var connectionInfoProperties = [
+    "iiab_server_ip",
+    "last_known_iiab_server_ip",
+    "iiab_client_ip",
+    "iiab_cmdsrv_running",
+    "iiab_cmdsrv_ready",
+    "is_resizing",
+    "iiab_hostapd_running",
+    "iiab_cmd_service_running",
+    "iiab_cmd_service_reachable",
+    "iiab_cmd_service_online"
+  ];
 
   if (serverInfo.last_known_iiab_server_ip) {
     var lastKnownUrl = serverInfo.last_known_iiab_server_ip;
@@ -1616,8 +1629,8 @@ function showServerInfoConnectionDialog(status, detailMsg) {
   document.getElementById("serverInfoFailedURLs").textContent =
     (serverInfo.failedUrls || []).join("\n");
   propertiesElement.textContent = "";
-  Object.keys(serverInfo).forEach(function(property) {
-    if (property === "failedUrls") {
+  connectionInfoProperties.forEach(function(property) {
+    if (!Object.prototype.hasOwnProperty.call(serverInfo, property)) {
       return;
     }
     var row = document.createElement("tr");
@@ -3082,7 +3095,7 @@ function startProbe(intervalMs = 5000) {
   }, intervalMs);
 }
 
-async function checkServerConnection(url = window.location.origin, abortTimeout=2000){
+async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
   var targetUrl = new URL(url).origin + '/probe.txt';
   try {
     var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(abortTimeout) });

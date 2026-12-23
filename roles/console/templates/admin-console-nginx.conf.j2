@@ -23,6 +23,10 @@ location /iiab-cmd-service {
    proxy_read_timeout {{ (iiab_cmd_service_timeout / 1000 + 10) | int }}s;
 }
 
+location = /probe.txt {
+   add_header Access-Control-Allow-Origin *;
+}
+
 # we need a list of images for adm cons
 location /js-menu/menu-files/images/ {
     autoindex on;
