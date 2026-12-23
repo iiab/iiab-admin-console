@@ -1436,7 +1436,7 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
-async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) {
+async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=2000, statusTimeout = 5000) {
   while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
     await sleep(1000) // wait some milliseconds before trying again
@@ -1533,9 +1533,11 @@ function calcServerInfoStatus() {
   if (!serverInfo.iiab_cmd_service_online){
     message = "Server is not responding";
     detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
-    detailMsg += "<BR><BR>Try to refresh your browser or select a url below and click Retry. This popup may diappear if the server is completely unreachable.";
+    detailMsg += "<BR><BR>Select a url below and click Retry. This popup may diappear if the server is completely unreachable and you will need to refresh your browser.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
+    } else {
+       detailMsg += "<BR>Please make sure the IIAP Hotspot is on if that is how you connect.";
     }
   } else if (!serverInfo.iiab_cmd_service_reachable) {
     message = "Web Server is not reachable";
@@ -3080,7 +3082,7 @@ function startProbe(intervalMs = 5000) {
   }, intervalMs);
 }
 
-async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
+async function checkServerConnection(url = window.location.origin, abortTimeout=2000){
   var targetUrl = new URL(url).origin + '/probe.txt';
   try {
     var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(abortTimeout) });
@@ -3092,7 +3094,7 @@ async function checkServerConnection(url = window.location.origin, abortTimeout=
       if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
         serverInfo.iiab_cmd_service_online = true;
         serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(targetUrl + ' - Rejected');
+        serverInfo.failedUrls.unshift(targetUrl + ' - No Response');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
 
