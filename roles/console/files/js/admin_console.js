@@ -3080,9 +3080,10 @@ function startProbe(intervalMs = 5000) {
   }, intervalMs);
 }
 
-async function checkServerConnection(url = window.location.origin + '/probe.txt'){
+async function checkServerConnection(url = window.location.origin){
+  var targetUrl = new URL(url).origin + '/probe.txt';
   try {
-    var response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
     if (!response.ok)
       throw new Error(`HTTP error! Status: ${response.status}`);
     return true;
@@ -3091,7 +3092,7 @@ async function checkServerConnection(url = window.location.origin + '/probe.txt'
       if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
         serverInfo.iiab_cmd_service_online = true;
         serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(url + ' - Rejected');
+        serverInfo.failedUrls.unshift(targetUrl + ' - Rejected');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
 
@@ -3099,7 +3100,7 @@ async function checkServerConnection(url = window.location.origin + '/probe.txt'
       if (error.name === 'TimeoutError') {
         serverInfo.iiab_cmd_service_online = false;
         serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(url + ' - No Connection');
+        serverInfo.failedUrls.unshift(targetUrl + ' - No Connection');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
       }
