@@ -3080,10 +3080,10 @@ function startProbe(intervalMs = 5000) {
   }, intervalMs);
 }
 
-async function checkServerConnection(url = window.location.origin){
+async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
   var targetUrl = new URL(url).origin + '/probe.txt';
   try {
-    var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(1500) });
+    var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(abortTimeout) });
     if (!response.ok)
       throw new Error(`HTTP error! Status: ${response.status}`);
     return true;
