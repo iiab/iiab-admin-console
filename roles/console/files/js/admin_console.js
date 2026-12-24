@@ -1473,8 +1473,13 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
       serverInfo.iiab_cmd_service_running = true;
       serverInfo.iiab_cmd_service_reachable = true;
       serverInfo.iiab_cmd_service_online = true;
+    } else if (response.status === 500) {
+      serverInfo.iiab_cmdsrv_init_ok = false; // for future
+      serverInfo.iiab_cmdsrv_running = true;
+      serverInfo.iiab_cmdsrv_ready = false;
     } else if (response.status === 502) {
       serverInfo.iiab_cmd_service_running = false;
+      serverInfo.iiab_cmdsrv_ready = false;
     } else {
        throw new Error(`HTTP error! Status: ${response.status}`);
     }
@@ -1506,6 +1511,7 @@ function initServerInfo() {
   serverInfo.iiab_client_ip = "";
   serverInfo.iiab_cmdsrv_ready = false;
   serverInfo.iiab_cmdsrv_running = false;
+  serverInfo.iiab_cmdsrv_init_ok = true;
   serverInfo.is_resizing = false;
   // are unknown until fail or succeed
   serverInfo.iiab_cmd_service_running = true; // set false by 502
@@ -1545,6 +1551,9 @@ function calcServerInfoStatus() {
   } else if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
     detailMsg = "The Gunicorn Service is not running on the server";
+  } else if (!serverInfo.iiab_cmdsrv_init_ok) {
+    message = "IIAB-CMDSRV has an Error";
+    detailMsg = "IIAB-CMDSRV is running, but an error occurred on the server";
   } else if (!serverInfo.iiab_cmdsrv_running) {
     message = "IIAB-CMDSRV is not running";
     detailMsg = "IIAB-CMDSRV is not running on the server";
@@ -1780,6 +1789,9 @@ async function cmdServerLoginAsync(credentials){
     if (response.status == 403) {
       consoleLog('Login failed with status 403');
       $('#adminConsoleLoginError').html('Invalid Login');
+    } else if (response.status == 500) {
+      consoleLog('Login failed due an unknown error on the server');
+      $('#adminConsoleLoginError').html('Server has an Error and cannot Authenticate');
     } else {
       syncStat = true;
     }
@@ -2719,8 +2731,9 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
   var resp = null;
   var nonce64 = await getServerNonceAsync();
   if (nonce64 == null){
-    logServerCommands (cmdVerb, 'Failed to get Nonce from Server');
-    return getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    logServerCommands ('getNonce', 'Failed to get Nonce from Server');
+    await getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    throw new Error('sendCmdSrvCmd failed to get nonce from server');
   }
   var encryptedCredentials64 = naclEncryptText(authData.credentials, nonce64);
   var cmdVerb = command.split(" ")[0];

@@ -115,20 +115,26 @@ def application(environ, start_response):
                 start_response(status, response_headers)
                 response_body = '{"Error": "CMDSRV is not running or not ready."' + alert_param
                 return [response_body.encode()]
-            if authenticate(environ):
+            auth_resp = authenticate(environ)
+            print('Authenticate is ' + auth_resp
+            if auth_resp == 'VALID':
                 response_body = handle_cmd(req_uri, environ)
                 status = '200 OK'
                 response_headers = [('Content-type', 'application/json'), ('Content-Length', str(len(response_body)))]
                 start_response(status, response_headers)
                 # convert string response back to bytes
                 return [response_body.encode()]
-            else:
+            elif auth_resp == 'INVALID':
                 status = '403 Invalid Login'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
                 return [b'']
                 #return ['{"Error": "Invalid login"}'.encode()]
-
+            else:
+                status = '500 Server Error'
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                start_response(status, response_headers)
+                return [b'']
 def authenticate(environ):
     if 'HTTP_X_IIAB_CREDENTIALS' in environ and 'HTTP_X_IIAB_CLIENTKEY' in environ and 'HTTP_X_IIAB_NONCE' in environ:
         credentials64 = environ['HTTP_X_IIAB_CREDENTIALS']
@@ -136,7 +142,7 @@ def authenticate(environ):
         nonce64 = environ['HTTP_X_IIAB_NONCE']
         return auth_login(credentials64, client_public_key64, nonce64)
     else:
-        return False
+        return 'INVALID'
 
 def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm_lib
     global valid_nonces
@@ -212,11 +218,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
 
     print('auth = ', auth)
 
-    if auth['Data'] != 'VALID':
-        print('Bad Password')
-        return False
-    else:
-        return True
+    return auth['Data']
 
 def nacl_decrpt(message64, client_public_key64, nonce64):
     decrypt_success = True

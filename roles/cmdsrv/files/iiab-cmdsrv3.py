@@ -3267,6 +3267,9 @@ def get_remote_admin_status(cmd_info):
 def authenticate (cmd_info):
     #print(cmd_info)
 
+    if init_error:
+        return '"ERROR"'
+
     user = cmd_info['cmd_args']['user']
     passwd = cmd_info['cmd_args']['password']
 
