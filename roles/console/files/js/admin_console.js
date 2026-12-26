@@ -1,14 +1,17 @@
 // admin_console.js
-// copyright 2021-2025 Tim Moody
+// copyright 2021-2027 Tim Moody
 // Author: Tim Moody <tim(at)timmoody(dot)com>
 
 var today = new Date();
 var dayInMs = 1000*60*60*24;
+var getServerInfoRunning = false;
+var connectionLost = false; // only a page reload clears this
 
 var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
 var iiabCmdService = "/iiab-cmd-service/cmd";
 var iiabAuthService = "/iiab-cmd-service/auth";
+var iiabStatusService = "/iiab-cmd-service/status";
 var adminConfig = {}; // cmdsrv config values
 var ansibleFacts = {};
 var ansibleTagsStr = "";
@@ -88,16 +91,16 @@ var rpiThrottleStates = {
 // and because an error returned from the server is not an ajax error
 // flag must be set to false before use
 
-// defaults for ip addr of server and other info returned from server-info.php
-var serverInfo = {"iiab_server_ip":"","iiab_client_ip":"","iiab_server_found":"TRUE","iiab_cmdsrv_running":"FALSE"};
+// defaults for ip addr of server and other info returned from the status endpoint
+var serverInfo = {}; // initialize on first use, not here.  This is set in getServerInfo() and used in init() and other places
+serverInfo['failedUrls'] = [];
+
 var authData = {};
 authData['keepLogin'] = true; // don't allow closing of login form
 var is_rpi = false;
 var undef = undefined; // convenience variable
 var initStat = {};
 var cmdsrvWorkingModalCount = 0;
-
-// MAIN ()
 
 function main() {
 
@@ -110,6 +113,12 @@ function main() {
 
 // declare generic ajax error handler called by all .fail events
  //$( document ).ajaxError(ajaxErrhandler); 2020-05-18 took this out. Maybe was never needed?
+
+ // start the Probe to test connection to nginx
+ // there are numerous places where we need $.ajax to get a file
+ // we have trouble knowing when we have no connection to the server
+
+ // startProbe();
 
 // get default help
   getHelp("Overview.rst");
@@ -171,7 +180,7 @@ function navButtonsEvents() {
 // Control Buttons
 
 function controlButtonsEvents() {
-	$('#ADMIN-CONSOLE-LOGIN').click(function(){
+  $('#ADMIN-CONSOLE-LOGIN').click(function(){
     cmdServerLoginSubmit();
   });
 
@@ -191,7 +200,7 @@ function controlButtonsEvents() {
     controlWifiHotspot();
   });
 
-	$("#WIFI-CREDENTIALS").click(function(){ // Not Used
+  $("#WIFI-CREDENTIALS").click(function(){ // Not Used
     setWifiConnectionParams();
   });
 
@@ -199,7 +208,7 @@ function controlButtonsEvents() {
     setWifiConnectionParams();
   });
 
-	$("#FORGET-WIFI-CONNECTIONS-UD").click(function(){
+  $("#FORGET-WIFI-CONNECTIONS-UD").click(function(){
     removeWifiConnectionParams();
   });
 
@@ -238,7 +247,7 @@ function configButtonsEvents() {
   });
 
   $("#List-CMD").click(function(){
-  	// iiab-cmdsrv-ctl LIST-LIBR '{"sub_dir":"downloads/zims"}'
+    // iiab-cmdsrv-ctl LIST-LIBR '{"sub_dir":"downloads/zims"}'
     sendCmdSrvCmd("LIST", listCmdHandler);
   });
 
@@ -318,7 +327,7 @@ function instContentButtonsEvents() {
     var presetSpace = presetList[presetId].size_in_gb * 1024 * 1024;
     var internalSpace = calcLibraryDiskSpace();
     var availableSpace = Number(internalSpace.availableSpace);
-	  var usedSpace = Number(internalSpace.usedSpace);
+    var usedSpace = Number(internalSpace.usedSpace);
     var totalSpace = usedSpace + availableSpace;
 
     // not enough storage on device
@@ -483,26 +492,26 @@ function instContentButtonsEvents() {
   });
 
   $("#DOWNLOAD-RACHEL").click(function(){
-  	if (rachelStat.content_installed == true){
-  	  var rc = confirm("RACHEL content is already in the library.  Are you sure you want to download again?");
-  	  if (rc != true)
-  	    return;
-  	}
+    if (rachelStat.content_installed == true){
+      var rc = confirm("RACHEL content is already in the library.  Are you sure you want to download again?");
+      if (rc != true)
+        return;
+    }
     sendCmdSrvCmd("INST-RACHEL", genericCmdHandler, "DOWNLOAD-RACHEL");
     alert ("RACHEL scheduled to be downloaded and installed.\n\nPlease view Utilities->Display Job Status to see the results.");
   });
 
   $("#instManContExternal").click(function(){
-  	consoleLog ("in instManContExternal click");
-  	selectedUsb = $('#instManContExternal input:radio:checked').val();
+    consoleLog ("in instManContExternal click");
+    selectedUsb = $('#instManContExternal input:radio:checked').val();
     renderExternalList();
   });
 
   $("#REMOVE-CONTENT").click(function(){
-  	var r = confirm("Press OK to Remove Checked Content");
+    var r = confirm("Press OK to Remove Checked Content");
     if (r != true)
       return;
-  	make_button_disabled("#REMOVE-CONTENT", true);
+    make_button_disabled("#REMOVE-CONTENT", true);
     rmContent();
     make_button_disabled("#REMOVE-CONTENT", false);
   });
@@ -512,29 +521,29 @@ function instContentButtonsEvents() {
   });
 
   $("#COPY-CONTENT").click(function(){
-  	// assume that we can only get here if there are both internal and external devices
-  	make_button_disabled("#COPY-CONTENT", true);
-  	copyContent();
-  	// clean up - empty arrays, sum, and redraw input
+    // assume that we can only get here if there are both internal and external devices
+    make_button_disabled("#COPY-CONTENT", true);
+    copyContent();
+    // clean up - empty arrays, sum, and redraw input
     alert ("Selected Content scheduled to be copied.\n\nPlease view Utilities->Display Job Status to see the results.");
     make_button_disabled("#COPY-CONTENT", false);
   });
 
   $("#REMOVE-USB").click(function(){
-  	if (selectedUsb != null)
+    if (selectedUsb != null)
       removeUsb();
     else
-    	alert ("No USB is attached.");
+      alert ("No USB is attached.");
   });
 
   $("#FIND-REM-DEV").click(function(){
-  	getIiabCloneStats();
+    getIiabCloneStats();
   });
 
   $("#COPY-DEV-IMAGE").click(function(){
     // clone iiab server
     make_button_disabled("#COPY-DEV-IMAGE", true);
-  	copyDevImage();
+    copyDevImage();
     make_button_disabled("#COPY-DEV-IMAGE", false);
   });
 
@@ -583,24 +592,24 @@ function contentMenuButtonsEvents() {
 
 function utilButtonsEvents() {
   $("#CHGPW").click(function(){
-  	changePassword();
+    changePassword();
   });
 
   $("#JOB-STATUS-REFRESH").click(function(){
-  	make_button_disabled("#JOB-STATUS-REFRESH", true);
+    make_button_disabled("#JOB-STATUS-REFRESH", true);
     jobStatusLastRowid = 1 // trigger refresh
     getJobStat();
     make_button_disabled("#JOB-STATUS-REFRESH", false);
   });
 
   $("#JOB-STATUS-MORE").click(function(){
-  	make_button_disabled("#JOB-STATUS-MORE", true);
+    make_button_disabled("#JOB-STATUS-MORE", true);
     getJobStat();
     // make_button_disabled("#JOB-STATUS-MORE", false); // will turn on or off depending on data
   });
 
   $("#CANCEL-JOBS").click(function(){
-  	var cmdList = [];
+    var cmdList = [];
     make_button_disabled("#CANCEL-JOBS", true);
     // Prevent iteration over the "select all" checkbox to avoid "Malformed Command CANCEL-JOB" error
     $('#jobStatTable tbody input').each( function(){
@@ -612,9 +621,9 @@ function utilButtonsEvents() {
           // cancelJobFunc returns the function to call not the result as needed by array.push()
           cmdList.push(cancelJobFunc(job_id));
           if (allJobsStatus[job_id]["cmd_verb"] == "INST-ZIMS"){
-          	var zim_id = allJobsStatus[job_id]["cmd_args"]["zim_id"];
-          	//consoleLog (zim_id);
-          	if (zim_id in installedZimCatalog['WIP']){
+            var zim_id = allJobsStatus[job_id]["cmd_args"]["zim_id"];
+            //consoleLog (zim_id);
+            if (zim_id in installedZimCatalog['WIP']){
               delete installedZimCatalog['WIP'][zim_id];
               updateZimDiskSpaceUtil(zim_id, false)
               procZimGroups();
@@ -687,13 +696,13 @@ function configFieldsEvents() {
 }
 
 function make_button_disabled(id, grey_out) {
-	// true means grey out the button and disable, false means the opposite
+  // true means grey out the button and disable, false means the opposite
   if (grey_out){
-  	$(id).prop('disabled', true);
+    $(id).prop('disabled', true);
     $(id).css({opacity:".5"});
   }
   else {
-  	$(id).css({opacity:"1"});
+    $(id).css({opacity:"1"});
     $(id).prop('disabled', false);
   }
 }
@@ -767,8 +776,8 @@ function gui_static_wanVal()
 }
 
 function staticIpDefaults () {
-	if(typeof ansibleFacts.ansible_default_ipv4.address === 'undefined'){
-		$("#gui_static_wan_ip").val("127.0.0.1");
+  if(typeof ansibleFacts.ansible_default_ipv4.address === 'undefined'){
+    $("#gui_static_wan_ip").val("127.0.0.1");
     $("#gui_static_wan_netmask").val("255.255.255.0");
     $("#gui_static_wan_gateway").val("127.0.0.1");
     $("#gui_static_wan_nameserver").val("127.0.0.1");
@@ -803,7 +812,7 @@ function staticIpVal(fieldId) {
         }
     }
     if (valid == false){
-    	alert ("Invalid: Field must be N.N.N.N where N is a number between 0 and 255");
+      alert ("Invalid: Field must be N.N.N.N where N is a number between 0 and 255");
       setTimeout(function () {
         $(fieldId).focus(); // hack for IE
       }, 100);
@@ -914,7 +923,7 @@ function getNetworkInfo(){
 }
 
 function procNetworkInfo(data){
-	procSystemInfo(data);
+  procSystemInfo(data);
 }
 
 function procSystemInfo(data){
@@ -924,7 +933,7 @@ function procSystemInfo(data){
 
   var systemInfo = data;
   Object.keys(systemInfo).forEach(function(key) {
-  	serverInfo[key] = systemInfo[key];
+    serverInfo[key] = systemInfo[key];
   });
   // hostapd
   $("#hotspotStateUD").html(serverInfo.hostapd_status);
@@ -937,7 +946,7 @@ function procSystemInfo(data){
     $("#controlWifiNotUpDown").hide();
   }
   else {
-  	$("#dualWifiState").html('OFF');
+    $("#dualWifiState").html('OFF');
     $("#controlWifiNotUpDown").show();
   }
 
@@ -946,7 +955,7 @@ function procSystemInfo(data){
     make_button_disabled('#WIFI-CTL', false); // enable
   }
   else if (serverInfo.hostapd_status == 'OFF'){
-  	$("#WIFI-CTL").html('Switch Wifi to IIAB Hotspot');
+    $("#WIFI-CTL").html('Switch Wifi to IIAB Hotspot');
     make_button_disabled('#WIFI-CTL', false); // enable
   }
 
@@ -1032,7 +1041,7 @@ function procSystemInfo(data){
     make_button_disabled('#BLUETOOTH-CTL', false); // enable
   }
   else if (serverInfo.bt_pan_status == 'OFF'){
-  	$("#BLUETOOTH-CTL").html('Turn Bluetooth Access ON');
+    $("#BLUETOOTH-CTL").html('Turn Bluetooth Access ON');
     make_button_disabled('#BLUETOOTH-CTL', false); // enable
   }
 }
@@ -1105,8 +1114,8 @@ function setWifiConnectionParams(){
   var len = cmd_args['connect_wifi_password'].length
 
   if (len != 0 && (len < 8 || len > 63)){
-  	alert ("Hotspot passphrase must be between 8 and 63 characters.");
-  	return;
+    alert ("Hotspot passphrase must be between 8 and 63 characters.");
+    return;
   }
 
   var command = "SET-WIFI-CONNECTION-PARAMS " + JSON.stringify(cmd_args);
@@ -1333,8 +1342,8 @@ function initConfigVars()
   // handle exception where gui name distinct and no data
   // home page - / added when used in ansible
   if (! config_vars.hasOwnProperty('gui_desired_home_url')){
-  	config_vars['gui_desired_home_url'] = "home";
-  	//consoleLog("home url is " + config_vars['gui_desired_home_url']);
+    config_vars['gui_desired_home_url'] = "home";
+    //consoleLog("home url is " + config_vars['gui_desired_home_url']);
   }
   assignConfigVars();
   var html = "Gateway: ";
@@ -1367,8 +1376,8 @@ function initConfigVars()
 }
 
 function initStaticWanVars() {
-	// if use static wan is checked they are assumed to be valid
-	if ($("#gui_static_wan").prop('checked') == false){
+  // if use static wan is checked they are assumed to be valid
+  if ($("#gui_static_wan").prop('checked') == false){
     staticIpDefaults ();
   }
 }
@@ -1426,31 +1435,308 @@ function validateChangedVars(changedVars){
   return true;
 }
 
-function getServerPublicKey(){
-  $.get( iiabAuthService + '/get_pubkey', function( data ) {
-    authData['serverPKey'] = nacl.util.decodeBase64(data);
-    //consoleLog(data, typeof data);
-  })
-  .fail(getServerPublicKeyError);
-  return true;
+// Command Service Functions
+
+async function connectionLostAsync() {
+  connectionLost = true;
+  await getServerInfoAsync();
 }
 
-function getServerPublicKeyError (jqXHR, textStatus, errorThrown){
-  jsonErrhandler (jqXHR, textStatus, errorThrown); //check for json errors
-  authData['serverPKey'] = '';
-  consoleLog("Connection to Uwsgi Server failed.");
-  displayServerCommandStatus('Connection to Uwsgi Server <span style="color:red">FAILED</span>.');
-  alert ("Connection to Uwsgi Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.");
-  init();
+async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) { // monitor probeTimeout to make sure it's long enough
+  while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
+    consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
+    await sleep(1000) // wait some milliseconds before trying again
+  }
+  getServerInfoRunning = true
+  consoleLog('In getServerInfo set getServerInfoRunning = true')
+  displayServerCommandStatus("Checking Server Connection");
+
+  var response;
+  var data;
+
+  $('#sendCmdsrvWorkingModal').modal('show');
+  if (!(await checkServerConnection(probeUrl, probeTimeout))) {
+    $('#sendCmdsrvWorkingModal').modal('hide');
+    drawConnectionDialog();
+    getServerInfoRunning = false;
+    consoleLog('Probe check failed; skipping server status request');
+    return false;
+  }
+
+  initServerInfo();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), probeTimeout);
+  try {
+    response = await fetch(iiabStatusService, { cache: 'no-store', signal: controller.signal });
+    if (response.ok) {
+      data = await response.json();
+      serverInfo.iiab_server_ip = data.iiab_server_ip;
+      if (serverInfo.iiab_server_ip != "") {
+        serverInfo.last_known_iiab_server_ip = serverInfo.iiab_server_ip;
+      }
+      serverInfo.iiab_client_ip = data.iiab_client_ip;
+      serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
+      serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready;
+      serverInfo.is_resizing = data.is_resizing;
+      serverInfo.iiab_hostapd_running = data.iiab_hostapd_running;
+      serverInfo.iiab_cmd_service_running = true;
+      serverInfo.iiab_cmd_service_reachable = true;
+      serverInfo.iiab_cmd_service_online = true;
+    } else if (response.status === 500) {
+      serverInfo.iiab_cmdsrv_init_ok = false; // for future
+      serverInfo.iiab_cmdsrv_running = true;
+      serverInfo.iiab_cmdsrv_ready = false;
+    } else if (response.status === 502) {
+      serverInfo.iiab_cmd_service_running = false;
+      serverInfo.iiab_cmdsrv_ready = false;
+    } else {
+       throw new Error(`HTTP error! Status: ${response.status}`);
+    }
+
+  } catch (error) {
+    console.log("error.name, error.message", error.name, error.message);
+    if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
+      serverInfo.iiab_cmd_service_reachable = false;
+    } else if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
+      serverInfo.iiab_cmd_service_online = false;
+      serverInfo.iiab_cmd_service_reachable = false;
+    }
+  } finally {
+      clearTimeout(timeoutId);
+  }
+  // all Server Info checks are done, now determine the status of the server
+  consoleLog(serverInfo);
+  consoleLog('starting serverInfo dialog')
+  $('#sendCmdsrvWorkingModal').modal('hide');
+  drawConnectionDialog(); // we only return from here by reloading a page
+  getServerInfoRunning = false // we should never get here unless there is no problem
+  consoleLog('In getServerInfo set getServerInfoRunning = false')
+}
+
+function initServerInfo() {
+  // consider saving previous ip addresses
+  // state returned by server
+  serverInfo.iiab_server_ip = "";
+  serverInfo.last_known_iiab_server_ip = serverInfo.last_known_iiab_server_ip || "";
+  serverInfo.iiab_client_ip = "";
+  serverInfo.iiab_cmdsrv_ready = false;
+  serverInfo.iiab_cmdsrv_running = false;
+  serverInfo.iiab_cmdsrv_init_ok = true;
+  serverInfo.is_resizing = false;
+  // are unknown until fail or succeed
+  serverInfo.iiab_cmd_service_running = true; // set false by 502
+  serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed
+  serverInfo.iiab_cmd_service_online = true; // set false by timeout
+}
+
+function drawConnectionDialog(){
+  var status = calcServerInfoStatus();
+  if (status.detailMsg) {
+    showServerInfoConnectionDialog(status.message, status.detailMsg);
+  } else {
+    var dialog = document.getElementById("ServerInfoConnection");
+    if (dialog.open) {
+      dialog.close();
+    }
+  }
+}
+
+function calcServerInfoStatus() {
+
+  var message = "";
+  var detailMsg = "";
+
+  if (!serverInfo.iiab_cmd_service_online){
+    message = "Server is not responding";
+    detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
+    detailMsg += "<BR><BR>Select a url below and click Retry. This popup may disappear if the server is completely unreachable and you will need to refresh your browser.";
+    if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
+      detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
+    } else {
+       detailMsg += "<BR>Please make sure the IIAB Hotspot is on if that is how you connect.";
+    }
+  } else if (!serverInfo.iiab_cmd_service_reachable) {
+    message = "Web Server is not reachable";
+    detailMsg = "Please make sure the web server is running.";
+  } else if (!serverInfo.iiab_cmd_service_running){
+    message = "Command Service is not running";
+    detailMsg = "The Gunicorn Service is not running on the server";
+  } else if (!serverInfo.iiab_cmdsrv_init_ok) {
+    message = "IIAB-CMDSRV has an Error";
+    detailMsg = "IIAB-CMDSRV is running, but an error occurred on the server";
+  } else if (!serverInfo.iiab_cmdsrv_running) {
+    message = "IIAB-CMDSRV is not running";
+    detailMsg = "IIAB-CMDSRV is not running on the server";
+  } else if (!serverInfo.iiab_cmdsrv_ready) {
+    message = "IIAB-CMDSRV is not ready";
+    detailMsg = "IIAB-CMDSRV is running, but not ready on the server";
+  } else if (connectionLost){
+    message = "Connection to server reestablished";
+    detailMsg = "The server is responding again. Click Retry to reload the page.";
+  } else {
+    message = "Successfully connected to Server";
+  }
+
+  displayServerCommandStatus(message);
+  if (detailMsg !== "") {
+    detailMsg = "Connection to Command Server failed.<BR><BR>" + detailMsg;
+    if (serverInfo.is_resizing) {
+      detailMsg += "<BR><BR>The server is currently resizing the SD card, which can make it very slow.";
+    }
+    if (serverInfo.last_known_iiab_server_ip) {
+      detailMsg += "<BR>Previously connected server address: " + serverInfo.last_known_iiab_server_ip;
+    }
+  }
+  return { message: message, detailMsg: detailMsg };
+}
+
+function showServerInfoConnectionDialog(status, detailMsg) {
+  var dialog = document.getElementById("ServerInfoConnection");
+  var urlList = document.getElementById("serverInfoRetryUrls");
+  var statusElement = document.getElementById("serverInfoConnectionStatus");
+  var detailsElement = document.getElementById("serverInfoConnectionDetails");
+  var propertiesElement = document.getElementById("serverInfoProperties");
+  var retryButton = document.getElementById("serverInfoRetryButton");
+  var retryUrls = [window.location.origin, "http://box.lan", "http://10.10.10.10"];
+  var propertyLabels = {
+    iiab_server_ip: "IIAB server IP",
+    last_known_iiab_server_ip: "Last known IIAB server IP",
+    iiab_client_ip: "Your Client IP",
+    iiab_cmdsrv_running: "Is IIAB CMDSRV running",
+    iiab_cmdsrv_ready: "Is IIAB CMDSRV ready",
+    is_resizing: "Is the server resizing",
+    iiab_hostapd_running: "Is the IIAB Hotspot On",
+    iiab_cmd_service_running: "Is the IIAB command service running",
+    iiab_cmd_service_reachable: "Is the IIAB command service reachable",
+    iiab_cmd_service_online: "Is the IIAB command service online"
+  };
+  var connectionInfoProperties = [
+    "iiab_server_ip",
+    "last_known_iiab_server_ip",
+    "iiab_client_ip",
+    "iiab_cmdsrv_running",
+    "iiab_cmdsrv_ready",
+    "is_resizing",
+    "iiab_hostapd_running",
+    "iiab_cmd_service_running",
+    "iiab_cmd_service_reachable",
+    "iiab_cmd_service_online"
+  ];
+
+  if (serverInfo.last_known_iiab_server_ip) {
+    var lastKnownUrl = serverInfo.last_known_iiab_server_ip;
+    if (!/^https?:\/\//i.test(lastKnownUrl)) {
+      lastKnownUrl = "http://" + lastKnownUrl;
+    }
+    retryUrls.unshift(lastKnownUrl);
+  }
+
+  retryUrls = retryUrls.map(function(url) {
+    var retryUrl = new URL(url, window.location.origin);
+    retryUrl.pathname = retryUrl.pathname.replace(/\/+$/, "");
+    if (!/\/admin$/i.test(retryUrl.pathname)) {
+      retryUrl.pathname += "admin";
+    }
+    return retryUrl.href;
+  });
+
+  statusElement.textContent = status;
+  detailsElement.textContent = "";
+  detailMsg.split(/<BR>/i).forEach(function(line, index) {
+    if (index > 0) {
+      detailsElement.appendChild(document.createElement("br"));
+    }
+    detailsElement.appendChild(document.createTextNode(line));
+  });
+  document.getElementById("serverInfoFailedURLs").textContent =
+    (serverInfo.failedUrls || []).join("\n");
+  propertiesElement.textContent = "";
+  connectionInfoProperties.forEach(function(property) {
+    if (!Object.prototype.hasOwnProperty.call(serverInfo, property)) {
+      return;
+    }
+    var row = document.createElement("tr");
+    var name = document.createElement("th");
+    var value = document.createElement("td");
+    var propertyValue = serverInfo[property];
+
+    name.scope = "row";
+    name.textContent = propertyLabels[property] || property
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, function(character) { return character.toUpperCase(); })
+      .replace(/\bIiab\b/g, "IIAB")
+      .replace(/\bCmdsrv\b/g, "CMDSRV")
+      .replace(/\bIp\b/g, "IP");
+    value.style.fontWeight = "bold";
+    value.textContent = /(?:^|_)ip(?:_|$)/i.test(property) && propertyValue === "" ? "???" :
+      (typeof propertyValue === "boolean" ? (propertyValue ? "YES" : "NO") :
+      (propertyValue === undefined ? "undefined" :
+        (propertyValue !== null && typeof propertyValue === "object" ?
+          JSON.stringify(propertyValue) : String(propertyValue))));
+    row.appendChild(name);
+    row.appendChild(value);
+    propertiesElement.appendChild(row);
+  });
+  urlList.textContent = "";
+  retryUrls = retryUrls.filter(function(url, index) {
+    return retryUrls.indexOf(url) === index;
+  });
+  retryUrls.forEach(function(url, index) {
+    var label = document.createElement("label");
+    var radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "serverInfoRetryUrl";
+    radio.value = url;
+    radio.checked = index === 0;
+    label.appendChild(radio);
+    label.appendChild(document.createTextNode(" " + url));
+    urlList.appendChild(label);
+    urlList.appendChild(document.createElement("br"));
+  });
+
+  retryButton.onclick = async function() {
+    var selectedUrl = dialog.querySelector('input[name="serverInfoRetryUrl"]:checked');
+    if (selectedUrl && await checkServerConnection(selectedUrl.value)) {
+      window.location.assign(selectedUrl.value);
+    } else {
+      drawConnectionDialog();
+    }
+  };
+  if (!dialog.open) {
+    dialog.showModal();
+  }
 }
 
 async function getServerNonceAsync(){
   try{
-    let response = await fetch(iiabAuthService + '/get_nonce');
-    return await response.text(); // should be base64
+    let response = await fetch(iiabAuthService + '/get_nonce', { cache: 'no-store' });
+    if (response.ok) {
+      return await response.text(); // should be base64
+    } else {
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }
   }catch(err){
-    console.error(err);
-    // Handle errors here
+    consoleLog('in get nonce catch')
+    consoleLog('error: ', err);
+    //await connectionLostAsync();
+    return null;
+  }
+}
+
+async function getServerPublicKeyAsync(){
+  var data;
+  try{
+    var response = await fetch(iiabAuthService + '/get_pubkey', { cache: 'no-store' });
+    if (response.ok) {
+      data = await response.text(); // should be base64
+      authData['serverPKey'] = nacl.util.decodeBase64(data);
+    } else {
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    }
+  }catch(err){
+    consoleLog(err);
+    authData['serverPKey'] = '';
+    await connectionLostAsync();
   }
 }
 
@@ -1471,42 +1757,63 @@ function cmdServerLoginSubmit(){
   var credentials = $('#iiabAdminUserName').val() + ':' + $('#iiabAdminUserPassword').val();
   //$('#adminConsoleLoginModal').modal('hide');
   authData['credentials'] = credentials;
-  cmdServerLogin(credentials);
+  cmdServerLoginAsync(credentials);
 }
 
-async function cmdServerLogin(credentials){
+async function cmdServerLoginAsync(credentials){
   //credentials = "iiab-admin:g0adm1n";
   // ? kill token
 
-  var nonce64 = await getServerNonceAsync();
-  consoleLog(nonce64)
-  var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
-  $.ajax({
-    type: 'GET',
-    cache: false,
-    global: false, // don't trigger global error handler
-    url: iiabAuthService + '/login',
-    headers: {"X-IIAB-Credentials": encryptedCredentials64,
-              "X-IIAB-Nonce": nonce64,
-              "X-IIAB-ClientKey": authData.clientPubKey64}
-    //dataType: 'json'
-  })
-  .done(function( data ) {
-    consoleLog(data);
+  var response;
+  var syncStat = false; // should sync server info status; do we still need this?
+  // Claude says to call get public key to login can proceed, but what if connection was lost during init?
+
+  consoleLog('starting login')
+  try {
+    var nonce64 = await getServerNonceAsync();
+    if (nonce64 == null){
+      consoleLog ('Failed to get Nonce from Server');
+      return getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    }
+    consoleLog('nonce64: ' + nonce64);
+    var encryptedCredentials64 = naclEncryptText(credentials, nonce64);
+    response = await fetch(iiabAuthService + '/login', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {"X-IIAB-Credentials": encryptedCredentials64,
+                "X-IIAB-Nonce": nonce64,
+                "X-IIAB-ClientKey": authData.clientPubKey64}
+    });
+  } catch (error) {
+    consoleLog('Error logging in to server:', error);
+    return getServerInfoAsync();
+  }
+  if (serverInfo.iiab_cmdsrv_ready == false){ // S.B cmdsrv_ready or cmd_service_running
+    syncStat = true;
+  }
+  if (response.ok) {
+    var data = await response.text();
+    consoleLog('Login response: ' + JSON.stringify(data));
     authData['token'] = data;
     authData.keepLogin = false; // now allow form to close
     $('#adminConsoleLoginModal').modal('hide');
     make_button_disabled("#LOGOUT", false);
     if (!initStat.complete)
       initPostLogin();
-
-  }).fail(function(data, textStatus, xhr) {
-    $('#adminConsoleLoginError').html('Invalid Login');
-    //This shows status code eg. 403
-    console.log("error", data.status);
-    //This shows status message eg. Forbidden
-    console.log("STATUS: " + xhr);
-  });
+  } else {
+    if (response.status == 403) {
+      consoleLog('Login failed with status 403');
+      $('#adminConsoleLoginError').html('Invalid Login');
+    } else if (response.status == 500) {
+      consoleLog('Login failed due an unknown error on the server');
+      $('#adminConsoleLoginError').html('Server has an Error and cannot Authenticate');
+    } else {
+      syncStat = true;
+    }
+  }
+  if (syncStat == true) {
+    await connectionLostAsync();
+  }
 }
 
 function naclEncryptText(text, nonce64){ // nacl
@@ -1527,8 +1834,8 @@ function naclEncryptText(text, nonce64){ // nacl
 
 function changePassword ()
 {
-	if ($("#iiab_admin_new_password").val() != $("#iiab_admin_new_password2").val()){
-    	alert ("Invalid: New Password and Repeat New Password do NOT Match.");
+  if ($("#iiab_admin_new_password").val() != $("#iiab_admin_new_password2").val()){
+      alert ("Invalid: New Password and Repeat New Password do NOT Match.");
       setTimeout(function () {
         $("#iiab_admin_new_password").focus(); // hack for IE
       }, 100);
@@ -1998,7 +2305,7 @@ function procSpaceAvail (data){
   sysStorage.library_on_root = data.library_on_root; // separate library partition (T/F)
   sysStorage.root = data.root;
   sysStorage.imageSizeInK = data.root.size_in_k - data.root.avail_in_k + 262144;
-	if (! sysStorage.library_on_root){
+  if (! sysStorage.library_on_root){
     sysStorage.library = data.library;
     sysStorage.imageSizeInK += data.library.size_in_k - data.library.avail_in_k;
   }
@@ -2006,24 +2313,24 @@ function procSpaceAvail (data){
 }
 
 function displaySpaceAvail(){
-	// display space available on various panels
-	// assumes all data has been retrieved and is in data structures
+  // display space available on various panels
+  // assumes all data has been retrieved and is in data structures
 
-	var availableSpace = 0;
-	var usedSpace = 0;
-	var internalContentSelected = 0;
+  var availableSpace = 0;
+  var usedSpace = 0;
+  var internalContentSelected = 0;
   var internalSpace = calcLibraryDiskSpace();
   var html = '';
-	availableSpace = internalSpace.availableSpace;
-	usedSpace = internalSpace.usedSpace;
+  availableSpace = internalSpace.availableSpace;
+  usedSpace = internalSpace.usedSpace;
 
-	var allocatedSpace = calcAllocatedSpace();
-	var warningStyle = '';
+  var allocatedSpace = calcAllocatedSpace();
+  var warningStyle = '';
 
-	if (allocatedSpace / availableSpace > .5)
-	  warningStyle = 'style="color: darkorange;"';
-	if (allocatedSpace / availableSpace > .85)
-	  warningStyle = 'style="color: red;"';
+  if (allocatedSpace / availableSpace > .5)
+    warningStyle = 'style="color: darkorange;"';
+  if (allocatedSpace / availableSpace > .85)
+    warningStyle = 'style="color: red;"';
 
   if (window.innerWidth > 1400) // make this responsive
     html = "Library Space Available : <b>";
@@ -2051,15 +2358,15 @@ function displaySpaceAvail(){
   var html = "";
 
   if (calcExtUsb()){
-  	$.each(Object.keys(externalDeviceContents).sort(), function(index, dev) {
-  		html += manContUsbStat(dev)
+    $.each(Object.keys(externalDeviceContents).sort(), function(index, dev) {
+      html += manContUsbStat(dev)
       });
     }
     $("#instManContExternal").html(html);
 }
 
 function manContInternalStat(usedSpace, availableSpace, internalContentSelected){
-	var html = "";
+  var html = "";
   html += '<tr>';
   html += "<td></td>";
   html += "<td>Internal</td>";
@@ -2071,9 +2378,9 @@ function manContInternalStat(usedSpace, availableSpace, internalContentSelected)
 }
 
 function manContUsbStat(dev){
-	var html = "";
-	var usedSpace = externalDeviceContents[dev].dev_size_k - externalDeviceContents[dev].dev_sp_avail_k;
-	var checked = (dev == selectedUsb) ? "checked" : "";
+  var html = "";
+  var usedSpace = externalDeviceContents[dev].dev_size_k - externalDeviceContents[dev].dev_sp_avail_k;
+  var checked = (dev == selectedUsb) ? "checked" : "";
 
   html += '<tr>';
   html += '<td><input type="radio" name="usbList" value="' + dev + '"' + checked + '></td>';
@@ -2086,19 +2393,19 @@ function manContUsbStat(dev){
 }
 
 function calcAllocatedSpace(){
-	var totalSpace = 0;
+  var totalSpace = 0;
   // assume Kiwix installed
-	totalSpace += sumAllocationList(selectedZims, 'zim');
-	//consoleLog(totalSpace);
-	totalSpace += sumZimWip();
+  totalSpace += sumAllocationList(selectedZims, 'zim');
+  //consoleLog(totalSpace);
+  totalSpace += sumZimWip();
   totalSpace += sumZimUpgrWip();
-	totalSpace += sumAllocationList(selectedOer2goItems, 'oer2go');
-	totalSpace += sumOer2goWip();
+  totalSpace += sumAllocationList(selectedOer2goItems, 'oer2go');
+  totalSpace += sumOer2goWip();
   // don't add space for maps unless active
   if (mapStat.maps_active)
-	  totalSpace += sumAllocationList(selectedMapItems, 'map');
-	// totalSpace += sumMapWip(); selectedMapItems also holds wip as they are still selected
-	return totalSpace;
+    totalSpace += sumAllocationList(selectedMapItems, 'map');
+  // totalSpace += sumMapWip(); selectedMapItems also holds wip as they are still selected
+  return totalSpace;
 }
 
 function sumAllocationList(list, type){
@@ -2125,10 +2432,10 @@ function sumZimWip(){
   var totalSpace = 0;
 
   for (var zimId in installedZimCatalog["WIP"]){
-  	var zim = lookupZim(zimId);
-  	totalSpace += parseInt(zim.size);
-  	if (zim.source == "portable")
-  	  totalSpace += parseInt(zim.size); //add twice to account for zip download
+    var zim = lookupZim(zimId);
+    totalSpace += parseInt(zim.size);
+    if (zim.source == "portable")
+      totalSpace += parseInt(zim.size); //add twice to account for zip download
   }
   return totalSpace;
 }
@@ -2154,7 +2461,7 @@ function sumOer2goWip(){
   var totalSpace = 0;
 
   for (var moddir in oer2goWip){
-  	totalSpace += parseInt(oer2goCatalog[moddir].ksize);
+    totalSpace += parseInt(oer2goCatalog[moddir].ksize);
   }
   return totalSpace;
 }
@@ -2165,7 +2472,7 @@ function sumMapWipV1(){ // save for now
   for (var idx in mapWip){
    var url =  mapWip[idx];
    var region = get_region_from_url(url);
-  	totalSpace += parseInt(mapCatalog[region].osm_size) + parseInt(mapCatalog[region].sat_size);
+    totalSpace += parseInt(mapCatalog[region].osm_size) + parseInt(mapCatalog[region].sat_size);
   }
   return totalSpace/1024;
 }
@@ -2184,16 +2491,16 @@ function calcLibraryDiskSpace(){
   var availableSpace = 0;
   var usedSpace = 0;
   // library space is accurate whether separate partition or not
-	if (sysStorage.library_on_root){
-	  availableSpace = sysStorage.root.avail_in_k;
-	  usedSpace = sysStorage.root.size_in_k - sysStorage.root.avail_in_k;
-	}
-	else{
+  if (sysStorage.library_on_root){
+    availableSpace = sysStorage.root.avail_in_k;
+    usedSpace = sysStorage.root.size_in_k - sysStorage.root.avail_in_k;
+  }
+  else{
     availableSpace = sysStorage.library.avail_in_k;
     usedSpace = sysStorage.library.size_in_k - sysStorage.library.avail_in_k;
   }
   return { availableSpace : availableSpace,
-  	       usedSpace : usedSpace
+           usedSpace : usedSpace
   };
 }
 
@@ -2252,13 +2559,13 @@ function updateManContSelectedSpace(id, contType, catalog, dev, checked){
   var item = catalog[id]
   var sizeStr = "0";
   switch (contType) {
-  	case "zims":
-  	  sizeStr =  item.size;
-  	  break;
-  	case "modules":
-  	  sizeStr =  item.ksize;
-  	  break;
-  	default:
+    case "zims":
+      sizeStr =  item.size;
+      break;
+    case "modules":
+      sizeStr =  item.ksize;
+      break;
+    default:
         consoleLog("Unknown content type in updateManContSelectedSpace");
         return false;
   }
@@ -2272,7 +2579,7 @@ function updateManContSelectedSpace(id, contType, catalog, dev, checked){
       manContSelections[dev][contType].push(id);
     }
     else
-    	consoleLog("ID in array that should not be in updateManContSelectedSpace");
+      consoleLog("ID in array that should not be in updateManContSelectedSpace");
   }
   else {
     if (idx != -1){
@@ -2394,41 +2701,6 @@ function showAboutSummary()
   $( "#aboutSummaryText" ).html( html );
 }
 
-function getServerInfo() {
-	displayServerCommandStatus("Checking Server Connection");
-  var resp = $.ajax({
-    type: 'GET',
-    cache: false,
-    global: false, // don't trigger global error handler
-    url: 'server-info.php',
-    dataType: 'json'
-  })
-  .done(function( data ) {
-    serverInfo.iiab_server_ip = data.iiab_server_ip;
-    serverInfo.iiab_client_ip = data.iiab_client_ip;
-    serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
-
-    consoleLog(serverInfo);
-    if (serverInfo.iiab_cmdsrv_running == "FALSE"){
-      displayServerCommandStatus("IIAB-CMDSRV is not running");
-      alert ("IIAB-CMDSRV is not running on the server");
-    }
-    else
-      displayServerCommandStatus("Successfully connected to Server");
-  })
-  .fail(getServerInfoError);
-
-  return resp;
-}
-
-function getServerInfoError (jqXHR, textStatus, errorThrown){
-  jsonErrhandler (jqXHR, textStatus, errorThrown); //check for json errors
-  serverInfo.iiab_server_found = "FALSE";
-  consoleLog("Connection to Server failed.");
-  displayServerCommandStatus('Connection to Server <span style="color:red">FAILED</span>.');
-  alert ("Connection to Server failed.\n Please make sure your network settings are correct,\n that the server is turned on,\n and that the web server is running.");
-}
-
 function secondsToDuration(seconds){
   var d = Number(seconds);
 
@@ -2470,7 +2742,14 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
   //	return deferredObject.reject();
   //}
 
+  consoleLog('In sendCmdSrvCmd')
+  var resp = null;
   var nonce64 = await getServerNonceAsync();
+  if (nonce64 == null){
+    logServerCommands ('getNonce', 'Failed to get Nonce from Server');
+    await connectionLostAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    throw new Error('sendCmdSrvCmd failed to get nonce from server');
+  }
   var encryptedCredentials64 = naclEncryptText(authData.credentials, nonce64);
   var cmdVerb = command.split(" ")[0];
   // the ajax call escapes special characters, but converts space to plus sign
@@ -2494,7 +2773,7 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
     make_button_disabled('#' + buttonId, true);
     setCmdsrvWorkingModalOn();
 
-  var resp = $.ajax({
+  resp = $.ajax({
     type: 'POST',
     url: iiabCmdService,
     headers: {"X-IIAB-Credentials": encryptedCredentials64,
@@ -2507,40 +2786,41 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
   //.done(callback)
   .done(function(dataResp, textStatus, jqXHR) {
     //consoleLog (dataResp);
-  	//consoleLog (callback);
-  	//var dataResp = data;
-  	if ("Error" in dataResp){
-  	  cmdSrvError(cmdVerb, dataResp);
-  	  if (typeof errCallback != 'undefined'){
-  	    consoleLog(errCallback);
-  	    errCallback(data, cmdArgs);
-  	  }
-  	}
+    //consoleLog (callback);
+    //var dataResp = data;
+    if ("Error" in dataResp){
+      cmdSrvError(cmdVerb, dataResp);
+      if (typeof errCallback != 'undefined'){
+        consoleLog(errCallback);
+        errCallback(data, cmdArgs);
+      }
+    }
     else if ("Warning" in dataResp.Data) {
       cmdSrvWarning(cmdVerb, dataResp);
       var data = dataResp.Data;
-  	  callback(data, command);
+      callback(data, command);
       logServerCommands (cmdVerb, "warning", "", dataResp.Resp_time);
     }
-  	else {
-  		var data = dataResp.Data;
-  	  callback(data, command);
-  	  logServerCommands (cmdVerb, "succeeded", "", dataResp.Resp_time);
-  	}
+    else {
+      var data = dataResp.Data;
+      callback(data, command);
+      logServerCommands (cmdVerb, "succeeded", "", dataResp.Resp_time);
+    }
   })
   .fail(async function(jqXHR, textStatus, errorThrown) {
     consoleLog('in sendAuthCmdSrvCmd .fail');
     if (jqXHR.status == 403){ // not logged in
       // probably need to reinitialize
       init ('Server Password Reset. Please Sign in Again');
-
+    } else if (jqXHR.status == 500) {
+      cmdSrvError(cmdVerb, {Error: 'an error on the server', Alert: 'True'});
     } else {
       jsonErrhandler(jqXHR, textStatus, errorThrown);
     }
     })
   .always(function() {
-  	setCmdsrvWorkingModalOff();
-  	if (this.buttonId != "")
+    setCmdsrvWorkingModalOff();
+    if (this.buttonId != "")
       make_button_disabled('#' + this.buttonId, false);
   });
 
@@ -2548,7 +2828,7 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
 }
 
 function genSendCmdSrvCmdCallback(command, cmdArgs, callbackName){
-	var callbackFunc = function() {
+  var callbackFunc = function() {
     window[callbackName](command, cmdArgs);
   };
   return callbackFunc;
@@ -2557,8 +2837,8 @@ function genSendCmdSrvCmdCallback(command, cmdArgs, callbackName){
 // Report errors that came from cmdsrv or cmd-service
 
 function cmdSrvError (cmdVerb, dataResp){
-	var errorText = dataResp["Error"];
-	consoleLog(errorText);
+  var errorText = dataResp["Error"];
+  consoleLog(errorText);
   logServerCommands (cmdVerb, "failed", errorText);
   cmdSrvErrorAlert (cmdVerb, dataResp)
   initStat["error"] = true;
@@ -2566,29 +2846,29 @@ function cmdSrvError (cmdVerb, dataResp){
 
 function cmdSrvWarning(cmdVerb, dataResp){
   var errorText = dataResp.Data.Warning;
-	var alertText = cmdVerb + " " + errorText;
-	alert(alertText);
+  var alertText = cmdVerb + " " + errorText;
+  alert(alertText);
 }
 
 function cmdSrvErrorAlert (cmdVerb, dataResp){
-	var errorText = dataResp["Error"];
-	var alertText = cmdVerb + " FAILED and reported " + errorText;
+  var errorText = dataResp["Error"];
+  var alertText = cmdVerb + " FAILED and reported " + errorText;
 
-	if (initStat["active"] == false)
-	  alert(alertText);
-	else {
-		// during init only alert if flagged from server
-		if (("Alert" in dataResp) && ! (errorText in initStat["alerted"])){
-		  alert(alertText);
-		  initStat["alerted"][errorText] = true;
-		}
+  if (initStat["active"] == false)
+    alert(alertText);
+  else {
+    // during init only alert if flagged from server
+    if (("Alert" in dataResp) && ! (errorText in initStat["alerted"])){
+      alert(alertText);
+      initStat["alerted"][errorText] = true;
+    }
   }
 }
 
 // Generic ajax error handler called by all .fail events unless global: false set
 
 function ajaxErrhandler (event, jqxhr, settings, thrownError) {
-	consoleLog("in .ajaxError");
+  consoleLog("in .ajaxError");
   consoleLog(event);
   consoleLog(jqxhr);
   consoleLog(settings);
@@ -2601,11 +2881,11 @@ function ajaxErrhandler (event, jqxhr, settings, thrownError) {
     consoleLog(cmdVerb);
     logServerCommands (cmdVerb, "failed", jqxhr.statusText);
     // see if we are connected to server
-    consoleLog(jqxhr.statusText, serverInfo.iiab_server_found);
-    //if (jqxhr.statusText == "error" && serverInfo.iiab_server_found == "TRUE"){
+    consoleLog(jqxhr.statusText);
     if (jqxhr.statusText == "error"){
       consoleLog("calling getServerInfo");
-      getServerInfo();
+      // this will cause a page reload
+      getServerInfoAsync(); // Not infinite loop because getServerInfo uses fetch instead of $.ajax
     }
   }
   if (initStat["active"] == true)
@@ -2622,23 +2902,26 @@ function jsonErrhandler (jqXHR, textStatus, errorThrown)
     displayServerCommandStatus("Json Errhandler: " + textStatus + ", " + errorThrown);
   }
   //consoleLog("In Error Handler logging jqXHR");
-  consoleLog(textStatus);
+  consoleLog('in jsonErrhandler: ' + textStatus);
   consoleLog(errorThrown);
   consoleLog(jqXHR);
-
+  if ([0, 502, 503, 504].includes(jqXHR.status)) //Claude thinks this can happen; I'm not sure, but can't hurt
+    connectionLostAsync();
+  else
+    getServerInfoAsync(); // this should have been sent by ajaxErrhandler, but just in case
   return false;
 }
 
 function setCmdsrvWorkingModalOn (){
-	cmdsrvWorkingModalCount += 1;
+  cmdsrvWorkingModalCount += 1;
   if (cmdsrvWorkingModalCount == 1)
-		  $('#sendCmdsrvWorkingModal').modal('show');
+      $('#sendCmdsrvWorkingModal').modal('show');
 }
 
 function setCmdsrvWorkingModalOff (){
   cmdsrvWorkingModalCount -= 1;
-	if (cmdsrvWorkingModalCount == 0)
-	  $('#sendCmdsrvWorkingModal').modal('hide');
+  if (cmdsrvWorkingModalCount == 0)
+    $('#sendCmdsrvWorkingModal').modal('hide');
 }
 
 function consoleLog (msg)
@@ -2682,7 +2965,7 @@ function displayServerCommandStatus (msg)
 
 // Init Functions
 
-function init (loginMsg='')
+async function init (loginMsg='')
 {
   //$('#initDataModal').modal('show');
 
@@ -2693,7 +2976,7 @@ function init (loginMsg='')
 
   displayServerCommandStatus("Starting init");
 
-  getServerInfo(); // see if we can connect
+  await getServerInfoAsync(); // see if we can connect
 
   // generate client public/private keys
   authData['clientKeyPair'] = nacl.box.keyPair();
@@ -2701,8 +2984,11 @@ function init (loginMsg='')
   authData['credentials'] = ':';
   authData.keepLogin = true;
 
-  getServerPublicKey();
-  launchcmdServerLoginForm(loginMsg) //force login
+  if (!getServerPublicKeyAsync()) {
+    return getServerInfoAsync();
+  }
+
+  launchcmdServerLoginForm(loginMsg); //force login
   // on success will continue with initPostLogin()
 }
 
@@ -2726,25 +3012,25 @@ function initPostLogin2(){
 
 function initGetHtml(){
   $.when(
-			$.get('htmlf/20-configure.html', function (data) {
-				$('#Configure').html(data);
-				configButtonsEvents();
-			}),
-			$.get('htmlf/40-install_content.html', function (data) {
-				$('#InstallContent').html(data);
-				instContentButtonsEvents();
-			}),
-			$.get('htmlf/50-edit_menus.html', function (data) { // this should be conditional on js_menu_install: True
-				$('#ContentMenus').html(data);
+      $.get('htmlf/20-configure.html', function (data) {
+        $('#Configure').html(data);
+        configButtonsEvents();
+      }),
+      $.get('htmlf/40-install_content.html', function (data) {
+        $('#InstallContent').html(data);
+        instContentButtonsEvents();
+      }),
+      $.get('htmlf/50-edit_menus.html', function (data) { // this should be conditional on js_menu_install: True
+        $('#ContentMenus').html(data);
         contentMenuButtonsEvents();
-			}),
-			$.get('htmlf/70-utilities.html', function (data) {
-				$('#Util').html(data);
-				utilButtonsEvents();
-			})
-		).done(function () {
+      }),
+      $.get('htmlf/70-utilities.html', function (data) {
+        $('#Util').html(data);
+        utilButtonsEvents();
+      })
+    ).done(function () {
       initVars();
-		});
+    });
 }
 
 function initGetData(){
@@ -2771,32 +3057,32 @@ function kixixInitStatus(msg){
 }
 
 function initVars(){
-	initManContSelections("internal");
+  initManContSelections("internal");
 }
 
 function initManContSelections(dev, reset=false){
-	if (! manContSelections.hasOwnProperty(dev)){
-	  manContSelections[dev] = {};
-	  reset=true;
-	}
+  if (! manContSelections.hasOwnProperty(dev)){
+    manContSelections[dev] = {};
+    reset=true;
+  }
 
-	if (reset){
-	  manContSelections[dev]["zims"] = [];
-	  manContSelections[dev]["modules"] = [];
-	  manContSelections[dev]["sum"] = 0;
+  if (reset){
+    manContSelections[dev]["zims"] = [];
+    manContSelections[dev]["modules"] = [];
+    manContSelections[dev]["sum"] = 0;
   }
 }
 
 function initDone (){
-	if (initStat.error == false){
+  if (initStat.error == false){
     consoleLog("starting initConfigVars");
     initConfigVars();
     consoleLog("starting procZimCatalog");
     procZimCatalog();
     displayServerCommandStatus('<span style="color:green">Init Finished Successfully</span>');
-	  //selectedLangsDefaults(); // any installed or wip content plus default language
-	  displaySpaceAvail(); // display on various panels
-	  // now turn on navigation
+    //selectedLangsDefaults(); // any installed or wip content plus default language
+    displaySpaceAvail(); // display on various panels
+    // now turn on navigation
     navButtonsEvents();
     //$('#initDataModal').modal('hide');
 
@@ -2826,4 +3112,57 @@ function waitDeferred(msec) {
     setTimeout(function() { deferredObject.resolve();  }, msec);
 
     return deferredObject.promise();
+}
+
+function sleep(ms) {
+	return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function startProbe(intervalMs = 5000) {
+  var probeInterval = setInterval(async function() {
+    if (!(await checkServerConnection())) {
+      clearInterval(probeInterval);
+      await getServerInfoAsync();
+    }
+  }, intervalMs);
+}
+
+async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
+  var targetUrl = new URL(url).origin + '/probe.txt';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), abortTimeout);
+  try {
+    var response = await fetch(targetUrl, { cache: 'no-store', signal: controller.signal });
+    if (!response.ok)
+      throw new Error(`HTTP error! Status: ${response.status}`);
+    return true;
+    } catch (error) {
+      consoleLog('Probe request failed:', error);
+
+      if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
+        serverInfo.iiab_cmd_service_online = true;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(targetUrl + ' - No Response');
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+
+      }
+      if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
+        serverInfo.iiab_cmd_service_online = false;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(targetUrl + ' - No Connection');
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+      }
+      if (response && !response.ok) { // the web server answered, but with an error; this is really a bug not an error
+        serverInfo.iiab_cmd_service_online = true;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(targetUrl + ' - HTTP ' + response.status);
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+      }
+      return false;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 }

@@ -18,6 +18,7 @@ iiab_cmd_service = "{{ iiab_cmd_service_url }}"
 admin_console_group = "{{ admin_console_group }}"
 valid_group_list = ['sudo', admin_console_group]
 REQUEST_TIMEOUT = {{ iiab_cmd_service_timeout }}
+iiab_cmdsrv_service = 'iiab-cmdsrv.service'
 
 # for testing
 #cmdsrv_pid_file = "/run/iiab-cmdsrv.pid"
@@ -28,14 +29,14 @@ server_key_pair = None
 server_public_key64 = None # ? not needed
 server_public_key_bytes = None
 
-# Note that this does not work if uwsgi has > 1 worker
+# Keep one Gunicorn worker so nonce state remains shared across requests.
 # data global to threads but not to processes
 # stored in base64 bytes for convenience
 valid_nonces = []
 
 # not used
 # future guard against attack against already logged in machine
-# ould add expiry, ip addr OR just alway use credentials
+# could add expiry, ip addr OR just alway use credentials
 valid_tokens = []
 
 # these commands can not be issued from the front end
@@ -48,22 +49,41 @@ alert_param = ',"Alert": "True"}' # global for cmd response
 def application(environ, start_response):
     global valid_nonces
     req_method = environ['REQUEST_METHOD']
-    req_uri = environ['REQUEST_URI'].split('?')[0] # remove any cache buster
+    req_uri = environ.get('REQUEST_URI', environ.get('RAW_URI', environ.get('PATH_INFO', ''))).split('?')[0] # remove any cache buster
     #print(req_method, req_uri)
     #print(environ)
 
     if req_method == 'GET':
-        if req_uri == iiab_cmd_service + '/auth/login':
+        if req_uri == iiab_cmd_service + '/status':
+            server_status = get_status(environ)
+            response_body = json.dumps(server_status)
+            status = '200 OK'
+            response_headers = [('Content-type', 'application/json'), ('Content-Length', str(len(response_body)))]
+            start_response(status, response_headers)
+            return [response_body.encode()]
+
+        elif req_uri == iiab_cmd_service + '/auth/login':
+            # First verify that cmdsrv is running and ready
+            if not is_cmdsrv_running() or not os.path.exists(cmdsrv_ready_file):
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                return [b'']
+
             response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
-            token = ''
-            status = '403 Invalid Login'
-            #print(environ)
-            if authenticate(environ):
+            auth_resp = authenticate(environ)
+            print('Authenticate is ' + auth_resp)
+            if auth_resp == 'VALID':
                 token = secrets.token_urlsafe(32)
                 status = '200 OK'
-            #print(status)
+            else:
+                token = ''
+                if auth_resp == 'INVALID':
+                    status = '403 Invalid Login'
+                else:
+                    status = '500 Server Error'
             start_response(status, response_headers)
-            return token
+            return [token.encode()]
 
         else: # these are all gets
             response_headers = [('Content-type', 'text/plain')]
@@ -74,17 +94,17 @@ def application(environ, start_response):
             if req_uri == iiab_cmd_service + '/auth/get_pubkey':
                 print('Get Server Public Key')
                 #print(server_public_key64)
-                return server_public_key_bytes
+                return [server_public_key_bytes]
             elif req_uri == iiab_cmd_service + '/auth/get_nonce':
                 print('Get Server Nonce')
                 nonce = nacl.utils.random(Box.NONCE_SIZE)
                 #print (nonce)
                 n64 = base64.b64encode(nonce)
                 valid_nonces.append(n64)
-                return n64
+                return [n64]
             elif req_uri == iiab_cmd_service + '/auth/refresh':    # reload passwd cache. not for now as will use token
                 print('Unused Refresh Service')
-                return ''
+                return [b'']
             else:
                 response_body = dump(environ)
                 # convert string response back to bytes
@@ -92,7 +112,16 @@ def application(environ, start_response):
 
     elif req_method == 'POST':
         if req_uri == iiab_cmd_service + '/cmd':
-            if authenticate(environ):
+            server_status = get_status(environ)
+            if not server_status['iiab_cmdsrv_ready']: # make sure cmdsrv is running and ready before allowing commands to be sent
+                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
+                status = '503 Service Unavailable'
+                start_response(status, response_headers)
+                response_body = '{"Error": "CMDSRV is not running or not ready."' + alert_param
+                return [response_body.encode()]
+            auth_resp = authenticate(environ)
+            print('Authenticate is ' + auth_resp)
+            if auth_resp == 'VALID':
                 response_body = handle_cmd(req_uri, environ)
                 status = '200 OK'
                 response_headers = [('Content-type', 'application/json'), ('Content-Length', str(len(response_body)))]
@@ -100,12 +129,13 @@ def application(environ, start_response):
                 # convert string response back to bytes
                 return [response_body.encode()]
             else:
-                status = '403 Invalid Login'
+                if auth_resp == 'INVALID':
+                    status = '403 Invalid Login'
+                else:
+                    status = '500 Server Error'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
-                return ''
-                #return ['{"Error": "Invalid login"}'.encode()]
-
+                return [b'']
 def authenticate(environ):
     if 'HTTP_X_IIAB_CREDENTIALS' in environ and 'HTTP_X_IIAB_CLIENTKEY' in environ and 'HTTP_X_IIAB_NONCE' in environ:
         credentials64 = environ['HTTP_X_IIAB_CREDENTIALS']
@@ -113,7 +143,7 @@ def authenticate(environ):
         nonce64 = environ['HTTP_X_IIAB_NONCE']
         return auth_login(credentials64, client_public_key64, nonce64)
     else:
-        return False
+        return 'INVALID' # credentials were missing
 
 def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm_lib
     global valid_nonces
@@ -122,14 +152,14 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
 
     if nonce64_bytes not in valid_nonces:
         print('Invalid Nonce')
-        return False
+        return 'INVALID'
 
     valid_nonces.remove(nonce64_bytes) # enforce single use of nonce
     decrypt_success, credentials = nacl_decrpt(credentials64, client_public_key64, nonce64)
 
     if not decrypt_success:
         print('Decryption Failed')
-        return False
+        return 'INVALID'
 
     u_pw = credentials.split(':')
     user = u_pw[0]
@@ -137,7 +167,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
         password = u_pw[1]
     else:
         print('User:Password Failed')
-        return False
+        return 'INVALID'
 
     # see if user exists
     try:
@@ -145,7 +175,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
         user_info = pwd.getpwnam(user)
     except:
         print('Bad User')
-        return False
+        return 'INVALID'
 
     # must be in one of valid_group_list
     group_valid = False
@@ -164,7 +194,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
             continue
     if not group_valid:
         print('Bad Group')
-        return False
+        return 'INVALID'
 
     # 2021-09-26: Works with all hashes in /etc/shadow (SHA-512, yescrypt, etc) for #2985
     #read_pw_hash = spwddb[1]
@@ -189,11 +219,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
 
     print('auth = ', auth)
 
-    if auth['Data'] != 'VALID':
-        print('Bad Password')
-        return False
-    else:
-        return True
+    return auth.get('Data', 'ERROR')
 
 def nacl_decrpt(message64, client_public_key64, nonce64):
     decrypt_success = True
@@ -207,6 +233,54 @@ def nacl_decrpt(message64, client_public_key64, nonce64):
         plaintext = b''
         decrypt_success = False
     return decrypt_success, plaintext.decode()
+
+def get_status(environ):
+    server_status = {
+        'iiab_cmdsrv_running': False,
+        'iiab_cmdsrv_ready': False,
+        'iiab_hostapd_running': False,
+        'is_resizing': False,
+        'iiab_server_ip': environ.get('HTTP_X_SERVER_ADDR', environ.get('SERVER_ADDR')),
+        'iiab_client_ip': environ.get('HTTP_X_CLIENT_ADDR') or environ.get('HTTP_X_REAL_IP') or environ.get('REMOTE_ADDR')
+    }
+
+    # monitor this to see if is_cmdsrv_running() or os.path.exists(cmdsrv_pid_file) is more reliable for determining if cmdsrv is running.
+    # is-active does not work if cmdsrv is in test mode or pid was not removed after crash.
+    if is_cmdsrv_running():
+        server_status['iiab_cmdsrv_running'] = True
+        if os.path.exists(cmdsrv_ready_file):
+            server_status['iiab_cmdsrv_ready'] = True
+    if is_hostapd_running():
+        server_status['iiab_hostapd_running'] = True
+    if os.path.exists('/.resize-rootfs'):
+        server_status['is_resizing'] = True
+    return server_status
+
+def is_cmdsrv_running():
+    result = subprocess.run(["ps", "-ax"], capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"ps failed with code {result.returncode}: {result.stderr}")
+        rc = False
+    else:
+        matches = [
+            line for line in result.stdout.splitlines()
+            if "python" in line and "iiab-cmdsrv" in line
+        ]
+        rc = True if matches else False
+    return rc
+
+def is_hostapd_running():
+    result = subprocess.run(["ps", "-ax"], capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"ps failed with code {result.returncode}: {result.stderr}")
+        rc = False
+    else:
+        matches = [
+            line for line in result.stdout.splitlines()
+            if "hostapd" in line
+        ]
+        rc = True if matches else False
+    return rc
 
 def handle_cmd(req_uri, environ):
     start_ms = time.time()
@@ -238,7 +312,7 @@ def handle_cmd(req_uri, environ):
             if cmd_verb in internal_commands: # don't allow from front end
                 response_body = '{"Error": "Invalid command."' + alert_param
             else:
-                print('Handling ' + cmd)
+                print('Handling ' + cmd_verb)
                 response_body = send_command(cmd, start_ms)
         else:
             response_body = '{"Error": "CMDSRV has started but is not ready."' + alert_param

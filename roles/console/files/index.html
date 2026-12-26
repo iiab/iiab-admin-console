@@ -368,6 +368,24 @@
 			</div> <!-- End Top Level Content -->
 		</div> <!-- End Top Level tabbable boxed parentTabs -->
 		<!-- Modal Pages go Here -->
+		<!-- Server connection status and retry options -->
+		<dialog id="ServerInfoConnection" closedby="none" aria-labelledby="serverInfoConnectionTitle"
+			style="border: 2px solid red; border-radius: 12px;">
+			<h2 id="serverInfoConnectionTitle" style="text-align: center;">Server Connection Failed</h2>
+			<p id="serverInfoConnectionStatus" role="status"></p>
+			<p id="serverInfoConnectionDetails" style="white-space: pre-line;"></p>
+			<h3>Server Connection Failed URLs</h3>
+			<p id="serverInfoFailedURLs" style="white-space: pre-line;"></p>
+			<h3>Server Info Properties</h3>
+			<table>
+				<tbody id="serverInfoProperties"></tbody>
+			</table>
+			<fieldset>
+				<legend>Choose a URL to retry</legend>
+				<div id="serverInfoRetryUrls"></div>
+			</fieldset>
+			<button id="serverInfoRetryButton" type="button">Retry</button>
+		</dialog>
 		<!-- Admin Console Login Modal -->
 		<div class="modal" id="adminConsoleLoginModal" tabindex="-1" role="dialog" aria-labelledby="myModalLabel"
 			aria-hidden="true">
