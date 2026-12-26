@@ -320,13 +320,14 @@ function drawMenuItemSelectListItem (menuItemName, prefix) {
 function delayedProcCurrentMenuItemDefList (timeout, list, prefix){
 	if (menuItemDefs.call_count == 0)
 	  procCurrentMenuItemDefList (list, prefix);
-	else {
-		timeout -= 100;
-		if (timeout > 0)
-		  window.setTimeout(function(){ delayedProcCurrentMenuItemDefList (timeout, list, prefix)});
-		else
-			alert ("Unable to Load Menu. Waiting for All Menu Item Definitions to Load. Please try again.");
+	else if (timeout > 0) {
+	  var delay = Math.min(100, timeout);
+	  window.setTimeout(function(){
+	    delayedProcCurrentMenuItemDefList(timeout - delay, list, prefix);
+	  }, delay);
 	}
+	else
+	  alert ("Unable to Load Menu. Waiting for All Menu Item Definitions to Load. Please try again.");
 }
 
 // assumes all menu item definitions have been loaded
