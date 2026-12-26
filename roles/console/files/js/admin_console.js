@@ -5,6 +5,7 @@
 var today = new Date();
 var dayInMs = 1000*60*60*24;
 var getServerInfoRunning = false;
+var connectionLost = false; // only a page reload clears this
 
 var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
@@ -1436,7 +1437,12 @@ function validateChangedVars(changedVars){
 
 // Command Service Functions
 
-async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) {
+async function connectionLostAsync() {
+  connectionLost = true;
+  await getServerInfoAsync();
+}
+
+async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeout=1500, statusTimeout = 5000) { // monitor probeTimeout to make sure it's long enough
   while (getServerInfoRunning){ // vamp until another function finishes running getServerInfo
     consoleLog('In getServerInfo initial check for getServerInfoRunning = true')
     await sleep(1000) // wait some milliseconds before trying again
@@ -1458,8 +1464,10 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
   }
 
   initServerInfo();
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), probeTimeout);
   try {
-    response = await fetch(iiabStatusService, { cache: 'no-store', signal: AbortSignal.timeout(statusTimeout) });
+    response = await fetch(iiabStatusService, { cache: 'no-store', signal: controller.signal });
     if (response.ok) {
       data = await response.json();
       serverInfo.iiab_server_ip = data.iiab_server_ip;
@@ -1470,6 +1478,7 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
       serverInfo.iiab_cmdsrv_running = data.iiab_cmdsrv_running;
       serverInfo.iiab_cmdsrv_ready = data.iiab_cmdsrv_ready;
       serverInfo.is_resizing = data.is_resizing;
+      serverInfo.iiab_hostapd_running = data.iiab_hostapd_running;
       serverInfo.iiab_cmd_service_running = true;
       serverInfo.iiab_cmd_service_reachable = true;
       serverInfo.iiab_cmd_service_online = true;
@@ -1488,11 +1497,12 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
     console.log("error.name, error.message", error.name, error.message);
     if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
       serverInfo.iiab_cmd_service_reachable = false;
-    }
-    if (error.name === 'TimeoutError') {
+    } else if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
       serverInfo.iiab_cmd_service_online = false;
       serverInfo.iiab_cmd_service_reachable = false;
     }
+  } finally {
+      clearTimeout(timeoutId);
   }
   // all Server Info checks are done, now determine the status of the server
   consoleLog(serverInfo);
@@ -1539,11 +1549,11 @@ function calcServerInfoStatus() {
   if (!serverInfo.iiab_cmd_service_online){
     message = "Server is not responding";
     detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
-    detailMsg += "<BR><BR>Select a url below and click Retry. This popup may diappear if the server is completely unreachable and you will need to refresh your browser.";
+    detailMsg += "<BR><BR>Select a url below and click Retry. This popup may disappear if the server is completely unreachable and you will need to refresh your browser.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     } else {
-       detailMsg += "<BR>Please make sure the IIAP Hotspot is on if that is how you connect.";
+       detailMsg += "<BR>Please make sure the IIAB Hotspot is on if that is how you connect.";
     }
   } else if (!serverInfo.iiab_cmd_service_reachable) {
     message = "Web Server is not reachable";
@@ -1560,6 +1570,9 @@ function calcServerInfoStatus() {
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
     detailMsg = "IIAB-CMDSRV is running, but not ready on the server";
+  } else if (connectionLost){
+    message = "Connection to server reestablished";
+    detailMsg = "The server is responding again. Click Retry to reload the page.";
   } else {
     message = "Successfully connected to Server";
   }
@@ -1705,7 +1718,7 @@ async function getServerNonceAsync(){
   }catch(err){
     consoleLog('in get nonce catch')
     consoleLog('error: ', err);
-    //await getServerInfoAsync();
+    //await connectionLostAsync();
     return null;
   }
 }
@@ -1723,7 +1736,7 @@ async function getServerPublicKeyAsync(){
   }catch(err){
     consoleLog(err);
     authData['serverPKey'] = '';
-    await getServerInfoAsync();
+    await connectionLostAsync();
   }
 }
 
@@ -1752,7 +1765,9 @@ async function cmdServerLoginAsync(credentials){
   // ? kill token
 
   var response;
-  var syncStat = false; // should sync server info status
+  var syncStat = false; // should sync server info status; do we still need this?
+  // Claude says to call get public key to login can proceed, but what if connection was lost during init?
+
   consoleLog('starting login')
   try {
     var nonce64 = await getServerNonceAsync();
@@ -1797,7 +1812,7 @@ async function cmdServerLoginAsync(credentials){
     }
   }
   if (syncStat == true) {
-    await getServerInfoAsync();
+    await connectionLostAsync();
   }
 }
 
@@ -2732,7 +2747,7 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
   var nonce64 = await getServerNonceAsync();
   if (nonce64 == null){
     logServerCommands ('getNonce', 'Failed to get Nonce from Server');
-    await getServerInfoAsync(); // go to infinite loop which only exits when the same or another page is loaded
+    await connectionLostAsync(); // go to infinite loop which only exits when the same or another page is loaded
     throw new Error('sendCmdSrvCmd failed to get nonce from server');
   }
   var encryptedCredentials64 = naclEncryptText(authData.credentials, nonce64);
@@ -2797,7 +2812,8 @@ async function sendCmdSrvCmd(command, callback, buttonId = '', errCallback, cmdA
     if (jqXHR.status == 403){ // not logged in
       // probably need to reinitialize
       init ('Server Password Reset. Please Sign in Again');
-
+    } else if (jqXHR.status == 500) {
+      cmdSrvError(cmdVerb, {Error: 'an error on the server', Alert: 'True'});
     } else {
       jsonErrhandler(jqXHR, textStatus, errorThrown);
     }
@@ -2889,7 +2905,10 @@ function jsonErrhandler (jqXHR, textStatus, errorThrown)
   consoleLog('in jsonErrhandler: ' + textStatus);
   consoleLog(errorThrown);
   consoleLog(jqXHR);
-  getServerInfoAsync(); // this should have been sent by ajaxErrhandler, but just in case
+  if ([0, 502, 503, 504].includes(jqXHR.status)) //Claude thinks this can happen; I'm not sure, but can't hurt
+    connectionLostAsync();
+  else
+    getServerInfoAsync(); // this should have been sent by ajaxErrhandler, but just in case
   return false;
 }
 
@@ -3110,13 +3129,16 @@ function startProbe(intervalMs = 5000) {
 
 async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
   var targetUrl = new URL(url).origin + '/probe.txt';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), abortTimeout);
   try {
-    var response = await fetch(targetUrl, { cache: 'no-store', signal: AbortSignal.timeout(abortTimeout) });
+    var response = await fetch(targetUrl, { cache: 'no-store', signal: controller.signal });
     if (!response.ok)
       throw new Error(`HTTP error! Status: ${response.status}`);
     return true;
     } catch (error) {
       consoleLog('Probe request failed:', error);
+
       if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
         serverInfo.iiab_cmd_service_online = true;
         serverInfo.iiab_cmd_service_reachable = false;
@@ -3125,13 +3147,22 @@ async function checkServerConnection(url = window.location.origin, abortTimeout=
           serverInfo.failedUrls.pop();
 
       }
-      if (error.name === 'TimeoutError') {
+      if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
         serverInfo.iiab_cmd_service_online = false;
         serverInfo.iiab_cmd_service_reachable = false;
         serverInfo.failedUrls.unshift(targetUrl + ' - No Connection');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
       }
+      if (response && !response.ok) { // the web server answered, but with an error; this is really a bug not an error
+        serverInfo.iiab_cmd_service_online = true;
+        serverInfo.iiab_cmd_service_reachable = false;
+        serverInfo.failedUrls.unshift(targetUrl + ' - HTTP ' + response.status);
+        if (serverInfo.failedUrls.length > 5)
+          serverInfo.failedUrls.pop();
+      }
       return false;
+    } finally {
+      clearTimeout(timeoutId);
     }
 }

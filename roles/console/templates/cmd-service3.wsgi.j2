@@ -71,13 +71,17 @@ def application(environ, start_response):
                 return [b'']
 
             response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
-            token = ''
-            status = '403 Invalid Login'
-            #print(environ)
-            if authenticate(environ):
+            auth_resp = authenticate(environ)
+            print('Authenticate is ' + auth_resp)
+            if auth_resp == 'VALID':
                 token = secrets.token_urlsafe(32)
                 status = '200 OK'
-            #print(status)
+            else:
+                token = ''
+                if auth_resp == 'INVALID':
+                    status = '403 Invalid Login'
+                else:
+                    status = '500 Server Error'
             start_response(status, response_headers)
             return [token.encode()]
 
@@ -116,7 +120,7 @@ def application(environ, start_response):
                 response_body = '{"Error": "CMDSRV is not running or not ready."' + alert_param
                 return [response_body.encode()]
             auth_resp = authenticate(environ)
-            print('Authenticate is ' + auth_resp
+            print('Authenticate is ' + auth_resp)
             if auth_resp == 'VALID':
                 response_body = handle_cmd(req_uri, environ)
                 status = '200 OK'
@@ -124,14 +128,11 @@ def application(environ, start_response):
                 start_response(status, response_headers)
                 # convert string response back to bytes
                 return [response_body.encode()]
-            elif auth_resp == 'INVALID':
-                status = '403 Invalid Login'
-                response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
-                start_response(status, response_headers)
-                return [b'']
-                #return ['{"Error": "Invalid login"}'.encode()]
             else:
-                status = '500 Server Error'
+                if auth_resp == 'INVALID':
+                    status = '403 Invalid Login'
+                else:
+                    status = '500 Server Error'
                 response_headers = [('Content-type', 'text/plain'), ('Access-Control-Allow-Headers', '*')]
                 start_response(status, response_headers)
                 return [b'']
@@ -142,7 +143,7 @@ def authenticate(environ):
         nonce64 = environ['HTTP_X_IIAB_NONCE']
         return auth_login(credentials64, client_public_key64, nonce64)
     else:
-        return 'INVALID'
+        return 'INVALID' # credentials were missing
 
 def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm_lib
     global valid_nonces
@@ -151,14 +152,14 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
 
     if nonce64_bytes not in valid_nonces:
         print('Invalid Nonce')
-        return False
+        return 'INVALID'
 
     valid_nonces.remove(nonce64_bytes) # enforce single use of nonce
     decrypt_success, credentials = nacl_decrpt(credentials64, client_public_key64, nonce64)
 
     if not decrypt_success:
         print('Decryption Failed')
-        return False
+        return 'INVALID'
 
     u_pw = credentials.split(':')
     user = u_pw[0]
@@ -166,7 +167,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
         password = u_pw[1]
     else:
         print('User:Password Failed')
-        return False
+        return 'INVALID'
 
     # see if user exists
     try:
@@ -174,7 +175,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
         user_info = pwd.getpwnam(user)
     except:
         print('Bad User')
-        return False
+        return 'INVALID'
 
     # must be in one of valid_group_list
     group_valid = False
@@ -193,7 +194,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
             continue
     if not group_valid:
         print('Bad Group')
-        return False
+        return 'INVALID'
 
     # 2021-09-26: Works with all hashes in /etc/shadow (SHA-512, yescrypt, etc) for #2985
     #read_pw_hash = spwddb[1]
@@ -218,7 +219,7 @@ def auth_login(credentials64, client_public_key64, nonce64): # candidate for adm
 
     print('auth = ', auth)
 
-    return auth['Data']
+    return auth.get('Data', 'ERROR')
 
 def nacl_decrpt(message64, client_public_key64, nonce64):
     decrypt_success = True
@@ -311,7 +312,7 @@ def handle_cmd(req_uri, environ):
             if cmd_verb in internal_commands: # don't allow from front end
                 response_body = '{"Error": "Invalid command."' + alert_param
             else:
-                print('Handling ' + cmd)
+                print('Handling ' + cmd_verb)
                 response_body = send_command(cmd, start_ms)
         else:
             response_body = '{"Error": "CMDSRV has started but is not ready."' + alert_param
