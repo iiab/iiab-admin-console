@@ -243,7 +243,7 @@ def get_substitution_data(perma_ref, zim_versions, zims_installed, file_to_id_ma
         size = item.get('size', '')
         tags = item.get('tags', '')
         zim_lang = item.get('language', '')
-        menu_def_lang = kiwix_lang_to_iso2(zim_lang)
+        menu_def_lang = kiwix_lang_to_iso2(zim_lang) or zim_lang # keep zim's code if unknown
         date = item.get('date', '')
         return (articlecount, mediacount, size, tags, menu_def_lang, date)
     return ('0', '0', '0', '0', '0', '0')
@@ -759,6 +759,9 @@ def put_kiwix_enabled_into_menu_json():
             continue
         if perma_ref in perma_refs_in_menu: # already in menu
             continue
+        if zim_perma_ref_iso2[perma_ref] is None:
+            print('Skipping menu item for ' + perma_ref + ' as its language is unknown')
+            continue
 
         # check if menu def exists for this perma_ref
         #num_defs =  len(defs_per_perma_ref[perma_ref])
@@ -855,13 +858,13 @@ def generate_zim_menu_def(perma_ref, menu_def_name, zim_info):
     return menu_def
 
 def kiwix_lang_to_iso2(zim_lang_code): # 2/13/2024 moved from iiab_lib where not used
-    '''Lookup the iso2 equivalent of a zim language code'''
+    '''Lookup the iso2 equivalent of a zim language code, None if unknown'''
     # zims like gutenberg_mul_xxx can have a list of languages separated by commas
     # always take the first item in the list
     zim_lang = zim_lang_code.split(',')[0]
     if zim_lang not in iiab.lang_codes: # e.g. 'und'
-        print('Warning: unknown zim language code "' + zim_lang + '", using en')
-        return 'en'
+        print('Warning: unknown zim language code "' + zim_lang + '"')
+        return None
     return iiab.lang_codes[zim_lang]['iso2']
 
 def get_default_logo(logo_selector, lang):
