@@ -5,7 +5,7 @@
 var today = new Date();
 var dayInMs = 1000*60*60*24;
 var getServerInfoRunning = false;
-var connectionLost = false; // only a page reload clears this
+var connectionLost = false; // only a page reload clears true
 
 var iiabContrDir = "/etc/iiab/";
 var consoleJsonDir = "/common/assets/";
@@ -1455,19 +1455,20 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
   var data;
 
   $('#sendCmdsrvWorkingModal').modal('show');
-  if (!(await checkServerConnection(probeUrl, probeTimeout))) {
+  await checkServerConnection(probeUrl, probeTimeout);
+  if (!serverInfo.iiab_cmd_service_reachable) { // no connection
+    connectionLost = true;
     $('#sendCmdsrvWorkingModal').modal('hide');
-    drawConnectionDialog();
+    drawServerConnectionDialog(); // only display failed connection not rest of status
     getServerInfoRunning = false;
     consoleLog('Probe check failed; skipping server status request');
     return false;
   }
 
   initServerInfo();
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), probeTimeout);
+  const { signal, cleanup } = createTimeoutAbortSignal(statusTimeout);
   try {
-    response = await fetch(iiabStatusService, { cache: 'no-store', signal: controller.signal });
+    response = await fetch(iiabStatusService, { cache: 'no-store', signal });
     if (response.ok) {
       data = await response.json();
       serverInfo.iiab_server_ip = data.iiab_server_ip;
@@ -1481,7 +1482,7 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
       serverInfo.iiab_hostapd_running = data.iiab_hostapd_running;
       serverInfo.iiab_cmd_service_running = true;
       serverInfo.iiab_cmd_service_reachable = true;
-      serverInfo.iiab_cmd_service_online = true;
+      // serverInfo.iiab_cmd_service_online = true;
     } else if (response.status === 500) {
       serverInfo.iiab_cmdsrv_init_ok = false; // for future
       serverInfo.iiab_cmdsrv_running = true;
@@ -1495,22 +1496,39 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
 
   } catch (error) {
     console.log("error.name, error.message", error.name, error.message);
-    if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
-      serverInfo.iiab_cmd_service_reachable = false;
-    } else if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
-      serverInfo.iiab_cmd_service_online = false;
-      serverInfo.iiab_cmd_service_reachable = false;
+    if (error.name === 'TypeError' || error.name === 'TimeoutError' || error.name === 'AbortError') {
+      // serverInfo.iiab_cmd_service_online = false;
+      serverInfo.iiab_cmd_service_reachable = false; // we can't tell the difference between offline and no response
     }
   } finally {
-      clearTimeout(timeoutId);
+    cleanup();
   }
   // all Server Info checks are done, now determine the status of the server
   consoleLog(serverInfo);
   consoleLog('starting serverInfo dialog')
   $('#sendCmdsrvWorkingModal').modal('hide');
-  drawConnectionDialog(); // we only return from here by reloading a page
+  drawServerConnectionDialog(); // we only return from here by reloading a page
   getServerInfoRunning = false // we should never get here unless there is no problem
   consoleLog('In getServerInfo set getServerInfoRunning = false')
+}
+
+function createTimeoutAbortSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return {
+      signal: AbortSignal.timeout(ms),
+      cleanup: () => {} // Native AbortSignal.timeout is garbage-collected automatically
+    };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => {
+    controller.abort(new DOMException('The operation was timed out', 'TimeoutError'));
+  }, ms);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => clearTimeout(timeoutId)
+  };
 }
 
 function initServerInfo() {
@@ -1526,15 +1544,19 @@ function initServerInfo() {
   // are unknown until fail or succeed
   serverInfo.iiab_cmd_service_running = true; // set false by 502
   serverInfo.iiab_cmd_service_reachable = true; // set false by fetch failed
-  serverInfo.iiab_cmd_service_online = true; // set false by timeout
+  // serverInfo.iiab_cmd_service_online = true; // set false by timeout
 }
 
-function drawConnectionDialog(){
-  var status = calcServerInfoStatus();
-  if (status.detailMsg) {
-    showServerInfoConnectionDialog(status.message, status.detailMsg);
+function drawServerConnectionDialog(){
+  var status;
+  var dialog = document.getElementById("ServerInfoConnection");
+  status = calcServerInfoStatus();
+  displayServerCommandStatus(status.message);
+  if (!serverInfo.iiab_cmd_service_reachable) {
+    showServerInfoConnectionDialog(status.message, status.detailMsg, false);
+  } else if (status.detailMsg) {
+      showServerInfoConnectionDialog(status.message, status.detailMsg, true);
   } else {
-    var dialog = document.getElementById("ServerInfoConnection");
     if (dialog.open) {
       dialog.close();
     }
@@ -1546,18 +1568,15 @@ function calcServerInfoStatus() {
   var message = "";
   var detailMsg = "";
 
-  if (!serverInfo.iiab_cmd_service_online){
-    message = "Server is not responding";
-    detailMsg = "Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
+  if (!serverInfo.iiab_cmd_service_reachable){
+    message = "Server is not reachable";
+    detailMsg = "REWRITE THIS MESSAGE Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
     detailMsg += "<BR><BR>Select a url below and click Retry. This popup may disappear if the server is completely unreachable and you will need to refresh your browser.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     } else {
        detailMsg += "<BR>Please make sure the IIAB Hotspot is on if that is how you connect.";
     }
-  } else if (!serverInfo.iiab_cmd_service_reachable) {
-    message = "Web Server is not reachable";
-    detailMsg = "Please make sure the web server is running.";
   } else if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
     detailMsg = "The Gunicorn Service is not running on the server";
@@ -1570,14 +1589,14 @@ function calcServerInfoStatus() {
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
     detailMsg = "IIAB-CMDSRV is running, but not ready on the server";
-  } else if (connectionLost){
+  } else if (!connectionLost){
     message = "Connection to server reestablished";
     detailMsg = "The server is responding again. Click Retry to reload the page.";
   } else {
     message = "Successfully connected to Server";
   }
 
-  displayServerCommandStatus(message);
+  //displayServerCommandStatus(message);
   if (detailMsg !== "") {
     detailMsg = "Connection to Command Server failed.<BR><BR>" + detailMsg;
     if (serverInfo.is_resizing) {
@@ -1590,11 +1609,12 @@ function calcServerInfoStatus() {
   return { message: message, detailMsg: detailMsg };
 }
 
-function showServerInfoConnectionDialog(status, detailMsg) {
+function showServerInfoConnectionDialog(status, detailMsg, showDiagnostics = true) {
   var dialog = document.getElementById("ServerInfoConnection");
   var urlList = document.getElementById("serverInfoRetryUrls");
   var statusElement = document.getElementById("serverInfoConnectionStatus");
   var detailsElement = document.getElementById("serverInfoConnectionDetails");
+  var diagnosticsElement = document.getElementById("serverInfoDiagnostics");
   var propertiesElement = document.getElementById("serverInfoProperties");
   var retryButton = document.getElementById("serverInfoRetryButton");
   var retryUrls = [window.location.origin, "http://box.lan", "http://10.10.10.10"];
@@ -1608,7 +1628,7 @@ function showServerInfoConnectionDialog(status, detailMsg) {
     iiab_hostapd_running: "Is the IIAB Hotspot On",
     iiab_cmd_service_running: "Is the IIAB command service running",
     iiab_cmd_service_reachable: "Is the IIAB command service reachable",
-    iiab_cmd_service_online: "Is the IIAB command service online"
+    //iiab_cmd_service_online: "Is the IIAB command service online"
   };
   var connectionInfoProperties = [
     "iiab_server_ip",
@@ -1642,41 +1662,44 @@ function showServerInfoConnectionDialog(status, detailMsg) {
 
   statusElement.textContent = status;
   detailsElement.textContent = "";
+  diagnosticsElement.hidden = !showDiagnostics;
   detailMsg.split(/<BR>/i).forEach(function(line, index) {
     if (index > 0) {
       detailsElement.appendChild(document.createElement("br"));
     }
     detailsElement.appendChild(document.createTextNode(line));
   });
-  document.getElementById("serverInfoFailedURLs").textContent =
-    (serverInfo.failedUrls || []).join("\n");
+  document.getElementById("serverInfoFailedURLs").textContent = showDiagnostics ?
+    (serverInfo.failedUrls || []).join("\n") : "";
   propertiesElement.textContent = "";
-  connectionInfoProperties.forEach(function(property) {
-    if (!Object.prototype.hasOwnProperty.call(serverInfo, property)) {
-      return;
-    }
-    var row = document.createElement("tr");
-    var name = document.createElement("th");
-    var value = document.createElement("td");
-    var propertyValue = serverInfo[property];
+  if (showDiagnostics) {
+    connectionInfoProperties.forEach(function(property) {
+      if (!Object.prototype.hasOwnProperty.call(serverInfo, property)) {
+        return;
+      }
+      var row = document.createElement("tr");
+      var name = document.createElement("th");
+      var value = document.createElement("td");
+      var propertyValue = serverInfo[property];
 
-    name.scope = "row";
-    name.textContent = propertyLabels[property] || property
-      .replace(/_/g, " ")
-      .replace(/\b\w/g, function(character) { return character.toUpperCase(); })
-      .replace(/\bIiab\b/g, "IIAB")
-      .replace(/\bCmdsrv\b/g, "CMDSRV")
-      .replace(/\bIp\b/g, "IP");
-    value.style.fontWeight = "bold";
-    value.textContent = /(?:^|_)ip(?:_|$)/i.test(property) && propertyValue === "" ? "???" :
-      (typeof propertyValue === "boolean" ? (propertyValue ? "YES" : "NO") :
-      (propertyValue === undefined ? "undefined" :
-        (propertyValue !== null && typeof propertyValue === "object" ?
-          JSON.stringify(propertyValue) : String(propertyValue))));
-    row.appendChild(name);
-    row.appendChild(value);
-    propertiesElement.appendChild(row);
-  });
+      name.scope = "row";
+      name.textContent = propertyLabels[property] || property
+        .replace(/_/g, " ")
+        .replace(/\b\w/g, function(character) { return character.toUpperCase(); })
+        .replace(/\bIiab\b/g, "IIAB")
+        .replace(/\bCmdsrv\b/g, "CMDSRV")
+        .replace(/\bIp\b/g, "IP");
+      value.style.fontWeight = "bold";
+      value.textContent = /(?:^|_)ip(?:_|$)/i.test(property) && propertyValue === "" ? "???" :
+        (typeof propertyValue === "boolean" ? (propertyValue ? "YES" : "NO") :
+        (propertyValue === undefined ? "undefined" :
+          (propertyValue !== null && typeof propertyValue === "object" ?
+            JSON.stringify(propertyValue) : String(propertyValue))));
+      row.appendChild(name);
+      row.appendChild(value);
+      propertiesElement.appendChild(row);
+    });
+  }
   urlList.textContent = "";
   retryUrls = retryUrls.filter(function(url, index) {
     return retryUrls.indexOf(url) === index;
@@ -3129,33 +3152,26 @@ function startProbe(intervalMs = 5000) {
 
 async function checkServerConnection(url = window.location.origin, abortTimeout=1500){
   var targetUrl = new URL(url).origin + '/probe.txt';
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), abortTimeout);
+  const { signal, cleanup } = createTimeoutAbortSignal(abortTimeout);
   try {
-    var response = await fetch(targetUrl, { cache: 'no-store', signal: controller.signal });
-    if (!response.ok)
+    var response = await fetch(targetUrl, { cache: 'no-store', signal: createTimeoutAbortSignal(abortTimeout) });
+    if (response.ok){
+      serverInfo.iiab_cmd_service_reachable = true;
+      return true
+    }
+    else
       throw new Error(`HTTP error! Status: ${response.status}`);
-    return true;
     } catch (error) {
       consoleLog('Probe request failed:', error);
-
-      if (error.name == 'TypeError') { // Chrome and FF. Need to check for other browsers
-        serverInfo.iiab_cmd_service_online = true;
-        serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(targetUrl + ' - No Response');
-        if (serverInfo.failedUrls.length > 5)
-          serverInfo.failedUrls.pop();
-
-      }
-      if (error.name === 'TimeoutError' || error.name === 'AbortError') { // this is a safety play as TimeoutError probably no longer occurs
-        serverInfo.iiab_cmd_service_online = false;
-        serverInfo.iiab_cmd_service_reachable = false;
-        serverInfo.failedUrls.unshift(targetUrl + ' - No Connection');
+      if (error.name === 'TypeError' || error.name === 'TimeoutError' || error.name === 'AbortError') {
+        //serverInfo.iiab_cmd_service_online = false;
+        serverInfo.iiab_cmd_service_reachable = false; // we can't tell the difference between offline and no response
+        serverInfo.failedUrls.unshift(targetUrl + ' - Not Reachable');
         if (serverInfo.failedUrls.length > 5)
           serverInfo.failedUrls.pop();
       }
       if (response && !response.ok) { // the web server answered, but with an error; this is really a bug not an error
-        serverInfo.iiab_cmd_service_online = true;
+        //serverInfo.iiab_cmd_service_online = true;
         serverInfo.iiab_cmd_service_reachable = false;
         serverInfo.failedUrls.unshift(targetUrl + ' - HTTP ' + response.status);
         if (serverInfo.failedUrls.length > 5)
@@ -3163,6 +3179,6 @@ async function checkServerConnection(url = window.location.origin, abortTimeout=
       }
       return false;
     } finally {
-      clearTimeout(timeoutId);
-    }
+    cleanup();
+  }
 }

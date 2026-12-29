@@ -329,7 +329,7 @@ function delayedProcCurrentMenuItemDefList (timeout, list, prefix){
 	else {
 		timeout -= 100;
 		if (timeout > 0)
-		  window.setTimeout(function(){ delayedProcCurrentMenuItemDefList (timeout, list, prefix)});
+		  window.setTimeout(function(){ delayedProcCurrentMenuItemDefList (timeout, list, prefix)}, 100); // temporary fix
 		else
 			alert ("Unable to Load Menu. Waiting for All Menu Item Definitions to Load. Please try again.");
 	}
