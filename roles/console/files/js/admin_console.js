@@ -1551,7 +1551,7 @@ function drawServerConnectionDialog(){
   var status;
   var dialog = document.getElementById("ServerInfoConnection");
   status = calcServerInfoStatus();
-  displayServerCommandStatus(status.message);
+  // displayServerCommandStatus(status.message); // displays on dialog not on init screen
   if (!serverInfo.iiab_cmd_service_reachable) {
     showServerInfoConnectionDialog(status.message, status.detailMsg, false);
   } else if (status.detailMsg) {
@@ -1578,20 +1578,23 @@ function calcServerInfoStatus() {
     detailMsg += "<BR>4. Your connection to the IIAB Hotspot was dropped."
     detailMsg += "<BR>5. The IIAB web server is not responding."
     detailMsg += "<BR><BR>Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
-    detailMsg += "<BR><BR>Select a URL below and click Retry.";
+    // detailMsg += "<BR><BR>Select a URL below and click Retry.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     } else {
        detailMsg += "<BR>Please make sure the IIAB Hotspot is on if that is how you connect.";
     }
-  } else if (!serverInfo.iiab_cmd_service_running){
+    return { message: message, detailMsg: detailMsg };
+  }
+
+  if (!serverInfo.iiab_cmd_service_running){
     message = "Command Service is not running";
     detailMsg = "The Gunicorn Service is not running on the server";
   } else if (!serverInfo.iiab_cmdsrv_init_ok) {
     message = "IIAB-CMDSRV has an Error";
     detailMsg = "IIAB-CMDSRV is running, but an error occurred on the server";
   } else if (!serverInfo.iiab_cmdsrv_running) {
-    message = "IIAB-CMDSRV is not running";
+    w = "IIAB-CMDSRV is not running";
     detailMsg = "IIAB-CMDSRV is not running on the server";
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
