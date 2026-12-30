@@ -374,14 +374,16 @@
 			<h2 id="serverInfoConnectionTitle" style="text-align: center;">Server Connection Failed</h2>
 			<p id="serverInfoConnectionStatus" role="status"></p>
 			<p id="serverInfoConnectionDetails" style="white-space: pre-line;"></p>
-			<div id="serverInfoDiagnostics">
-				<h3>Server Connection Failed URLs</h3>
+			<fieldset id="serverInfoFailedURLDiagnostics">
+				<legend>Server Connection Failed URLs</legend>
 				<p id="serverInfoFailedURLs" style="white-space: pre-line;"></p>
-				<h3>Server Info Properties</h3>
+			</fieldset>
+			<fieldset id="serverInfoPropertiesDiagnostics">
+				<legend>Server Info Properties</legend>
 				<table>
 					<tbody id="serverInfoProperties"></tbody>
 				</table>
-			</div>
+			</fieldset>
 			<fieldset>
 				<legend>Choose a URL to retry</legend>
 				<div id="serverInfoRetryUrls"></div>

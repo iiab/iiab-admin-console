@@ -125,7 +125,7 @@ function getContentMenuToEdit(currentJsMenuToEditUrl){ // passed by button click
 	.fail(async function (jqXHR, textStatus, errorThrown){
     consoleLog('getContentMenuToEdit.file: ', jqXHR, textStatus, errorThrown);
     if (jqXHR.readyState == 0){ // server not accessible
-      alert ('Server Not Accessible. Check Network Connection.');
+      // alert ('Server Not Accessible. Check Network Connection.');
       await getServerInfoAsync();
       return
     }

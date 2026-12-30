@@ -29,12 +29,19 @@ if (!isset($_POST['user_utc_datetime']) )
 //print $user_utc_datetime .'\n';
 //print $user_timezone .'\n';
 
-$server_utc_plus_2min = gmdate("Y-m-d\TH:i:s\Z", strtotime('now +2 minutes'));
+// Check UTC format
+if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $user_utc_datetime)) {
+  exit("Error in parameters");
+}
+$user_time = strtotime($user_utc_datetime);
+if ($user_time === false) {
+  exit("Error in parameters");
+}
 
-//echo $server_utc_plus_2min;
-
-if ($user_utc_datetime >  $server_utc_plus_2min) {
-  exec ( "sudo /bin/date -s " . $user_utc_datetime, $output, $rcode);
+// Compare times as numbers, not as strings.
+if ($user_time > time() + 120) {
+  $new_datetime = gmdate("Y-m-d\TH:i:s\Z", $user_time);
+  exec ( "sudo /bin/date -u -s " . escapeshellarg($new_datetime), $output, $rcode);
   if ($rcode != 0) {
     echo "Error updating clock";
   } else {

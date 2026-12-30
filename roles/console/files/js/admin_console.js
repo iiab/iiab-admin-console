@@ -1570,8 +1570,15 @@ function calcServerInfoStatus() {
 
   if (!serverInfo.iiab_cmd_service_reachable){
     message = "Server is not reachable";
-    detailMsg = "REWRITE THIS MESSAGE Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
-    detailMsg += "<BR><BR>Select a url below and click Retry. This popup may disappear if the server is completely unreachable and you will need to refresh your browser.";
+    detailMsg = "The IIAB Server is not reachable";
+    detailMsg += "<BR>This could be for several reasons:"
+    detailMsg += "<BR>1. The server is not running."
+    detailMsg += "<BR>2. DNS failed to find the server."
+    detailMsg += "<BR>3. The IIAB Hotspot is not running."
+    detailMsg += "<BR>4. Your connection to the IIAB Hotspot was dropped."
+    detailMsg += "<BR>5. The IIAB web server is not responding."
+    detailMsg += "<BR><BR>Please make sure your network settings are correct,<BR> that the server is turned on,<BR> and that the web server is running.";
+    detailMsg += "<BR><BR>Select a URL below and click Retry.";
     if (serverInfo.last_known_iiab_server_ip == "10.10.10.10") {
       detailMsg += "<BR><BR>You were previously connected to the hotspot.<BR> Please check if the hotspot is still available and try again.";
     } else {
@@ -1589,9 +1596,6 @@ function calcServerInfoStatus() {
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
     detailMsg = "IIAB-CMDSRV is running, but not ready on the server";
-  } else if (!connectionLost){
-    message = "Connection to server reestablished";
-    detailMsg = "The server is responding again. Click Retry to reload the page.";
   } else {
     message = "Successfully connected to Server";
   }
@@ -1614,7 +1618,8 @@ function showServerInfoConnectionDialog(status, detailMsg, showDiagnostics = tru
   var urlList = document.getElementById("serverInfoRetryUrls");
   var statusElement = document.getElementById("serverInfoConnectionStatus");
   var detailsElement = document.getElementById("serverInfoConnectionDetails");
-  var diagnosticsElement = document.getElementById("serverInfoDiagnostics");
+  var failedURLDiagnosticsElement = document.getElementById("serverInfoFailedURLDiagnostics");
+  var propertiesDiagnosticsElement = document.getElementById("serverInfoPropertiesDiagnostics");
   var propertiesElement = document.getElementById("serverInfoProperties");
   var retryButton = document.getElementById("serverInfoRetryButton");
   var retryUrls = [window.location.origin, "http://box.lan", "http://10.10.10.10"];
@@ -1624,10 +1629,10 @@ function showServerInfoConnectionDialog(status, detailMsg, showDiagnostics = tru
     iiab_client_ip: "Your Client IP",
     iiab_cmdsrv_running: "Is IIAB CMDSRV running",
     iiab_cmdsrv_ready: "Is IIAB CMDSRV ready",
-    is_resizing: "Is the server resizing",
+    is_resizing: "Is the server Resizing",
     iiab_hostapd_running: "Is the IIAB Hotspot On",
-    iiab_cmd_service_running: "Is the IIAB command service running",
-    iiab_cmd_service_reachable: "Is the IIAB command service reachable",
+    iiab_cmd_service_running: "Is the IIAB Command Service running",
+    iiab_cmd_service_reachable: "Is the IIAB Command Service Reachable",
     //iiab_cmd_service_online: "Is the IIAB command service online"
   };
   var connectionInfoProperties = [
@@ -1662,14 +1667,15 @@ function showServerInfoConnectionDialog(status, detailMsg, showDiagnostics = tru
 
   statusElement.textContent = status;
   detailsElement.textContent = "";
-  diagnosticsElement.hidden = !showDiagnostics;
+  failedURLDiagnosticsElement.hidden = serverInfo.iiab_cmd_service_reachable;
+  propertiesDiagnosticsElement.hidden = !showDiagnostics;
   detailMsg.split(/<BR>/i).forEach(function(line, index) {
     if (index > 0) {
       detailsElement.appendChild(document.createElement("br"));
     }
     detailsElement.appendChild(document.createTextNode(line));
   });
-  document.getElementById("serverInfoFailedURLs").textContent = showDiagnostics ?
+  document.getElementById("serverInfoFailedURLs").textContent = !serverInfo.iiab_cmd_service_reachable ?
     (serverInfo.failedUrls || []).join("\n") : "";
   propertiesElement.textContent = "";
   if (showDiagnostics) {
@@ -1722,7 +1728,7 @@ function showServerInfoConnectionDialog(status, detailMsg, showDiagnostics = tru
     if (selectedUrl && await checkServerConnection(selectedUrl.value)) {
       window.location.assign(selectedUrl.value);
     } else {
-      drawConnectionDialog();
+      drawServerConnectionDialog();
     }
   };
   if (!dialog.open) {
@@ -3154,7 +3160,7 @@ async function checkServerConnection(url = window.location.origin, abortTimeout=
   var targetUrl = new URL(url).origin + '/probe.txt';
   const { signal, cleanup } = createTimeoutAbortSignal(abortTimeout);
   try {
-    var response = await fetch(targetUrl, { cache: 'no-store', signal: createTimeoutAbortSignal(abortTimeout) });
+    var response = await fetch(targetUrl, { cache: 'no-store', signal });
     if (response.ok){
       serverInfo.iiab_cmd_service_reachable = true;
       return true
