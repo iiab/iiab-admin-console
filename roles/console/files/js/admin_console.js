@@ -118,7 +118,7 @@ function main() {
  // there are numerous places where we need $.ajax to get a file
  // we have trouble knowing when we have no connection to the server
 
- // startProbe();
+ startProbe();
 
 // get default help
   getHelp("Overview.rst");
@@ -3154,6 +3154,7 @@ function startProbe(intervalMs = 5000) {
   var probeInterval = setInterval(async function() {
     if (!(await checkServerConnection())) {
       clearInterval(probeInterval);
+      consoleLog("Probe failed");
       await getServerInfoAsync();
     }
   }, intervalMs);
