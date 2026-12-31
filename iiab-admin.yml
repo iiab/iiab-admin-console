@@ -32,6 +32,7 @@
     kolibri_url: /kolibri
     nodered_port: 1234
     azuracast_http_port: 12080
+    kiwix_include_community: True # to do get into local_vars to make this user configurable
 
   vars_files:
   - "{{ iiab_repo }}/vars/default_vars.yml"
