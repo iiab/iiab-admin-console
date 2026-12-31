@@ -26,6 +26,7 @@ WWROOT = "{{ doc_root }}"
 jsonPath = "{{ iiab_config_dir }}"
 iiab_zim_cat_url = "{{ iiab_zim_cat_url }}"
 
+kiwix_include_community = {{ kiwix_include_community | default(True) | bool }}
 kiwix_include_zimit = False # check for tag _sw:yes
 
 # for testing
@@ -45,37 +46,39 @@ zims = {}
 
 # input file
 
-# kiwix_catalog_url = 'https://library.kiwix.org/catalog/root.xml' # OPDS catalog
-kiwix_catalog_url = 'https://library.kiwix.org/catalog/v2/entries?count=-1' # 3/21/2023 new OPDS endpoint
-
-# output files
+kiwix_catalog_sources = [
+    {"url": "https://library.kiwix.org/catalog/v2/entries?count=-1", "required": True, "is_community": False}
+]
+if kiwix_include_community:
+    kiwix_catalog_sources.append({
+        "url": "https://community.library.kiwix.org/catalog/v2/entries?count=-1",
+        "required": False,
+        "is_community": True,
+    })
 
 kiwix_catalog = jsonPath + "/kiwix_catalog.json"
 
 if verbose:
     print("Starting xml download from Kiwix")
 
-cat_error = False
-try:
-    r = requests.get(kiwix_catalog_url)
-    r.raise_for_status()
-except requests.exceptions.HTTPError as errh:
-    print ("Http Error:",errh)
-    cat_error = True
-except requests.exceptions.ConnectionError as errc:
-    print ("Error Connecting:",errc)
-    cat_error = True
-except requests.exceptions.Timeout as errt:
-    print ("Timeout Error:",errt)
-    cat_error = True
-except requests.exceptions.RequestException as err:
-    print ("OOps: Something Else",err)
-    cat_error = True
+zims = []
+for cfg in kiwix_catalog_sources:
+    try:
+        r = requests.get(cfg["url"])
+        r.raise_for_status()
+    except Exception as e:
+        print("Catalog fetch error:", e)
+        if cfg["required"]:
+            sys.stdout.write("GET-KIWIX-CAT ERROR - Failed to get Catalog")
+            sys.stdout.flush()
+            sys.exit(1)
+        print("WARNING: Skipping optional catalog", cfg["url"])
+        continue
 
-if cat_error:
-    sys.stdout.write("GET-KIWIX-CAT ERROR - Failed to get Catalog")
-    sys.stdout.flush()
-    sys.exit(1)
+    if verbose:
+        print("Parsing xml downloads from " + cfg["url"])
+    for entry in BeautifulSoup(r.content, "lxml-xml").find_all("entry"):
+        zims.append((entry, cfg["is_community"]))
 
 # read our zim catalog
 # no try catch as mask our bugs
@@ -88,16 +91,6 @@ iiab_zim_cat_json = url_handle.read()
 url_handle.close()
 iiab_zim_cat = json.loads(iiab_zim_cat_json)
 
-if verbose:
-    print("Parsing xml downloads from Kiwix")
-
-# now parse Kiwix catalog
-bs_content = BeautifulSoup(r.content, "lxml-xml")
-#utf8_xlm = r.content.decode("utf-8")
-#bs_content = BeautifulSoup(utf8_xlm, "lxml-xml")
-
-
-zims = bs_content.find_all('entry')
 
 zimCount = 0
 
@@ -110,9 +103,9 @@ def main():
 
     # go through zims in zim directory and change url to portable if no ftindex
     zim_dict = {}
-    for zim in zims:
+    for zim, is_community in zims:
         id = zim.find('id').text.split(':')[2]
-        zim_attr = parse_root_attr(zim)
+        zim_attr = parse_root_attr(zim, is_community=is_community)
         if zim_attr['uses_socket_workers'] and not kiwix_include_zimit: # skip service workers for now
             continue
 
@@ -148,7 +141,7 @@ def main():
     sys.stdout.flush()
     sys.exit(0)
 
-def parse_root_attr(entity):
+def parse_root_attr(entity, is_community=False):
     # definitely a shortcut to have a separate function for parsing the OPDS catalog
     # we should revisit this
 
@@ -170,7 +163,8 @@ def parse_root_attr(entity):
     # zim_attr['language'] = zim.find('language').text.strip()
 
     for attr in ['language', 'name', 'publisher', 'flavour']:
-        zim_attr[attr] = zim.find(attr).text.strip()
+        el = zim.find(attr)
+        zim_attr[attr] = el.text.strip() if el and el.text else ''
 
     zim_attr['date'] = zim.find('updated').text.strip().split('T')[0]
 
@@ -221,11 +215,10 @@ def parse_root_attr(entity):
 
     # not sure what is the best source for category - explicit element or tags
 
-    category = zim.find('category').text.strip()
-    category = tag_dict.get('_category')
-    if not category:
-        category = urlSlash[4].replace('_',' ')
-    if category:
+    if is_community:
+        category = "Community"
+    else:
+        category = tag_dict.get("_category") or (urlSlash[4].replace("_", " ") if len(urlSlash) > 4 else "Other")
         category = category.title()
 
     zim_attr['creator'] = zim.find('author').text.strip()
