@@ -122,9 +122,15 @@ function getContentMenuToEdit(currentJsMenuToEditUrl){ // passed by button click
 		currentJsMenuToEdit = data;
     drawContentMenuToEdit(currentJsMenuToEdit)
 	})
-	.fail(function (jqXHR, textStatus, errorThrown){
-    if (errorThrown == 'Not Found'){
-		  alert ('Content Menu not Found.');
+	.fail(async function (jqXHR, textStatus, errorThrown){
+    consoleLog('getContentMenuToEdit.file: ', jqXHR, textStatus, errorThrown);
+    if (jqXHR.readyState == 0){ // server not accessible
+      // alert ('Server Not Accessible. Check Network Connection.');
+      await getServerInfoAsync();
+      return
+    }
+    if (errorThrown == 'Not Found'){ // this is only true if the server is accessible and the menu.json file is not found
+		  alert ('Content Menu not Found.'); // if the server is not accessible we fall through to the broken menu message below
       currentJsMenuToEdit = {};
       procCurrentMenuItemDefList ([], menuItemDefPrefixes.current);
     }
@@ -323,7 +329,7 @@ function delayedProcCurrentMenuItemDefList (timeout, list, prefix){
 	else {
 		timeout -= 100;
 		if (timeout > 0)
-		  window.setTimeout(function(){ delayedProcCurrentMenuItemDefList (timeout, list, prefix)});
+		  window.setTimeout(function(){ delayedProcCurrentMenuItemDefList (timeout, list, prefix)}, 100); // temporary fix
 		else
 			alert ("Unable to Load Menu. Waiting for All Menu Item Definitions to Load. Please try again.");
 	}

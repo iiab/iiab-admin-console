@@ -4,3 +4,4 @@
 *.retry
 __pycache__/
 *.pyc
+_untracked/
