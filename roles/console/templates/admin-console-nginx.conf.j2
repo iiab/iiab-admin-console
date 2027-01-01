@@ -25,6 +25,7 @@ location /iiab-cmd-service {
 
 location = /probe.txt {
    add_header Access-Control-Allow-Origin *;
+   access_log off;
 }
 
 # we need a list of images for adm cons

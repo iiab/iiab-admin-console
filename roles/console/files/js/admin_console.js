@@ -1499,6 +1499,8 @@ async function getServerInfoAsync(probeUrl = window.location.origin, probeTimeou
     if (error.name === 'TypeError' || error.name === 'TimeoutError' || error.name === 'AbortError') {
       // serverInfo.iiab_cmd_service_online = false;
       serverInfo.iiab_cmd_service_reachable = false; // we can't tell the difference between offline and no response
+    } else {
+      serverInfo.statusError = error.message; // record for future
     }
   } finally {
     cleanup();
@@ -1555,7 +1557,12 @@ function drawServerConnectionDialog(){
   if (!serverInfo.iiab_cmd_service_reachable) {
     showServerInfoConnectionDialog(status.message, status.detailMsg, false);
   } else if (status.detailMsg) {
-      showServerInfoConnectionDialog(status.message, status.detailMsg, true);
+    // properties are only known if /status returned 200
+    var statusKnown = serverInfo.iiab_cmd_service_running && serverInfo.iiab_cmdsrv_init_ok;
+    showServerInfoConnectionDialog(status.message, status.detailMsg, statusKnown);
+  } else if (connectionLost) {
+  showServerInfoConnectionDialog("Connection was interrupted",
+    "The server is reachable again, but this page may not have loaded completely.<BR>Click Retry to reload it.", false);
   } else {
     if (dialog.open) {
       dialog.close();
@@ -1594,7 +1601,7 @@ function calcServerInfoStatus() {
     message = "IIAB-CMDSRV has an Error";
     detailMsg = "IIAB-CMDSRV is running, but an error occurred on the server";
   } else if (!serverInfo.iiab_cmdsrv_running) {
-    w = "IIAB-CMDSRV is not running";
+    message = "IIAB-CMDSRV is not running";
     detailMsg = "IIAB-CMDSRV is not running on the server";
   } else if (!serverInfo.iiab_cmdsrv_ready) {
     message = "IIAB-CMDSRV is not ready";
@@ -1762,6 +1769,7 @@ async function getServerPublicKeyAsync(){
     if (response.ok) {
       data = await response.text(); // should be base64
       authData['serverPKey'] = nacl.util.decodeBase64(data);
+      return true;
     } else {
       throw new Error(`HTTP error! Status: ${response.status}`);
     }
@@ -1769,6 +1777,7 @@ async function getServerPublicKeyAsync(){
     consoleLog(err);
     authData['serverPKey'] = '';
     await connectionLostAsync();
+    return false;
   }
 }
 
@@ -2984,15 +2993,17 @@ function logServerCommands (command, status, extraData="", respTime=0)
   displayServerCommandStatus(msg);
 }
 
-function displayServerCommandStatus (msg)
+function displayServerCommandStatus (msg, hideInitLog=false)
 {
   var initSelector = "#initLog";
   var logSelector = "#serverCmdLog";
   var now = new Date();
 
   $(logSelector).prepend(now.toLocaleString() + ": " + msg + "<BR>");
-  if (initStat.active == true)
-    $(initSelector).prepend(now.toLocaleString() + ": " + msg + "<BR>");
+  if (!hideInitLog){
+    if (initStat.active == true)
+      $(initSelector).prepend(now.toLocaleString() + ": " + msg + "<BR>");
+  }
 }
 
 // Init Functions
@@ -3016,8 +3027,8 @@ async function init (loginMsg='')
   authData['credentials'] = ':';
   authData.keepLogin = true;
 
-  if (!getServerPublicKeyAsync()) {
-    return getServerInfoAsync();
+  if (!(await getServerPublicKeyAsync())) {
+    return; // connectionLostAsync has already opened the dialog
   }
 
   launchcmdServerLoginForm(loginMsg); //force login
@@ -3155,7 +3166,7 @@ function startProbe(intervalMs = 5000) {
     if (!(await checkServerConnection())) {
       clearInterval(probeInterval);
       consoleLog("Probe failed");
-      await getServerInfoAsync();
+      await connectionLostAsync(); // was getServerInfoAsync()
     }
   }, intervalMs);
 }

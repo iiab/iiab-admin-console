@@ -264,7 +264,7 @@ def is_cmdsrv_running():
     else:
         matches = [
             line for line in result.stdout.splitlines()
-            if "python" in line and "iiab-cmdsrv" in line
+            if "python" in line and "iiab-cmdsrv3.py" in line
         ]
         rc = True if matches else False
     return rc
